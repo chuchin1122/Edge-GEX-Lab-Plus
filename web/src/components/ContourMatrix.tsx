@@ -492,8 +492,8 @@ export default function ContourMatrix({
                       >
                         {pill ? (
                           <span className="cm-cell-inner">
-                            <span>—</span>
                             {pill}
+                            <span className="cm-cell-val">—</span>
                           </span>
                         ) : (
                           "—"
@@ -514,8 +514,8 @@ export default function ContourMatrix({
                     >
                       {pill ? (
                         <span className="cm-cell-inner">
-                          <span>{compactGex(v)}</span>
                           {pill}
+                          <span className="cm-cell-val">{compactGex(v)}</span>
                         </span>
                       ) : (
                         compactGex(v)
