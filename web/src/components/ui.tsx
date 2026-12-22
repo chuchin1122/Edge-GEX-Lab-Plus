@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ApiError } from "../api/client";
 import { vocab } from "../lib/format";
@@ -301,5 +301,108 @@ export function Meter({ value, max, tone = "green", gate }: { value: number; max
       <i style={{ width: `${w}%` }} />
       {gate !== undefined && <span className="gate" style={{ left: `${(gate / max) * 100}%` }} />}
     </div>
+  );
+}
+
+/** Unified dark tooltip rendered via portal with viewport boundary flipping (replaces native system title bubbles). */
+export function DarkTip({
+  text,
+  children,
+  clickToggle = false,
+}: {
+  text: string | null | undefined;
+  children: ReactNode;
+  clickToggle?: boolean;
+}) {
+  const tipId = useId();
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const [hoverOpen, setHoverOpen] = useState(false);
+  const [focusOpen, setFocusOpen] = useState(false);
+  const [clickOpen, setClickOpen] = useState(false);
+  const [pos, setPos] = useState<CSSProperties | null>(null);
+  const open = Boolean(text) && (hoverOpen || focusOpen || clickOpen);
+
+  const measure = useCallback(() => {
+    const el = anchorRef.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const maxW = Math.min(320, vw - 24);
+    const flipY = r.bottom + 170 > vh && r.top > vh - r.bottom;
+    const style: CSSProperties = flipY
+      ? { bottom: Math.max(12, vh - r.top + 6) }
+      : { top: Math.min(vh - 24, r.bottom + 6) };
+    if (r.left + maxW > vw - 12) {
+      if (r.right - maxW < 12) style.left = 12;
+      else style.right = Math.max(12, vw - r.right);
+    } else {
+      style.left = Math.max(12, r.left);
+    }
+    setPos(style);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    measure();
+    const close = () => {
+      setHoverOpen(false);
+      setFocusOpen(false);
+      setClickOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", measure);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", measure);
+    };
+  }, [open, measure]);
+
+  if (!text) return <>{children}</>;
+
+  return (
+    <span
+      ref={anchorRef}
+      className="dark-tip-anchor"
+      aria-describedby={open ? tipId : undefined}
+      onMouseEnter={() => {
+        measure();
+        setHoverOpen(true);
+      }}
+      onMouseLeave={() => setHoverOpen(false)}
+      onFocus={() => {
+        measure();
+        setFocusOpen(true);
+      }}
+      onBlur={() => {
+        setFocusOpen(false);
+        setClickOpen(false);
+      }}
+      onClick={() => {
+        if (clickToggle) {
+          measure();
+          setClickOpen((v) => !v);
+        } else {
+          setHoverOpen(false);
+          setFocusOpen(false);
+          setClickOpen(false);
+        }
+      }}
+    >
+      {children}
+      {open &&
+        pos &&
+        createPortal(
+          <div id={tipId} role="tooltip" className="dark-tip" style={pos}>
+            {text}
+          </div>,
+          document.body,
+        )}
+    </span>
   );
 }

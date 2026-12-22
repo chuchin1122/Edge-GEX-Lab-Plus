@@ -2681,3 +2681,25 @@ button.cell {
   font-size: 12.5px;
   cursor: pointer;
 }
+
+/* Unified dark tooltip portal (replaces native browser title bubbles for explanatory text) */
+.dark-tip-anchor {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+}
+.dark-tip {
+  position: fixed;
+  z-index: 90;
+  max-width: min(320px, calc(100vw - 24px));
+  padding: 8px 10px;
+  background: #0d0a14;
+  border: 1px solid var(--line-2, #2a2235);
+  border-radius: var(--r-s);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+  color: var(--text, #e8e6ee);
+  font: 400 11px/1.45 var(--sans, system-ui, sans-serif);
+  text-align: left;
+  white-space: pre-line;
+  pointer-events: none;
+}

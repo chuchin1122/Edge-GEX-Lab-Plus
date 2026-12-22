@@ -71,15 +71,16 @@
   position: absolute;
   right: 0;
   top: calc(100% + 6px);
-  z-index: 20;
-  width: min(320px, calc(100vw - 32px));
-  padding: 8px 10px;
+  z-index: 30;
+  width: min(310px, calc(100vw - 32px));
+  padding: 9px 11px;
   background: #0d0a14;
   border: 1px solid var(--line-2, #2a2235);
   border-radius: var(--r-s);
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   color: var(--text, #e8e6ee);
   font: 400 11px/1.45 var(--sans, system-ui, sans-serif);
+  text-align: left;
   white-space: normal;
   pointer-events: none;
 }
@@ -512,12 +513,13 @@
 .cm-tip {
   position: absolute;
   pointer-events: none;
-  z-index: 5;
+  z-index: 25;
   background: #0d0a14;
   border: 1px solid var(--line-2, #2a2235);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
   color: #fff;
-  font: 11px/1.4 "JetBrains Mono", ui-monospace, monospace;
-  padding: 5px 8px;
+  font: 11px/1.45 "JetBrains Mono", ui-monospace, monospace;
+  padding: 6px 9px;
   white-space: nowrap;
   max-width: calc(100% - 16px);
   overflow: hidden;

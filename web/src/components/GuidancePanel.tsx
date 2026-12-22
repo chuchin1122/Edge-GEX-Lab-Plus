@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { MOCK } from "../api/client";
-import { DEMO_LABEL, Icon, Panel, Skeleton, usePresent } from "./ui";
+import { DarkTip, DEMO_LABEL, Icon, Panel, Skeleton, usePresent } from "./ui";
 import { isIndex } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import "./GuidancePanel.css";
@@ -211,9 +211,18 @@ export default function GuidancePanel({
   };
 
   const chip = g ? (
-    <span className={`g-chip ${g.status.tested ? "measured" : ""}`} title={g.status.scorecard_lead ? `${g.status.scorecard_lead} The Scorecard measures levels, not these setups.` : "No study tests these entry, stop and target rules: no measured hit rate."}>
-      {g.status.chip}
-    </span>
+    <DarkTip
+      text={
+        g.status.scorecard_lead
+          ? `${g.status.scorecard_lead} The Scorecard measures levels, not these setups.`
+          : "No study tests these entry, stop and target rules: no measured hit rate."
+      }
+      clickToggle
+    >
+      <span className={`g-chip ${g.status.tested ? "measured" : ""}`} tabIndex={0}>
+        {g.status.chip}
+      </span>
+    </DarkTip>
   ) : null;
 
   const title = (

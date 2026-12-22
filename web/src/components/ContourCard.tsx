@@ -3,6 +3,7 @@ import { api } from "../api/client";
 import type { ContourView, HeatPositions } from "../api/types";
 import { gex, strike } from "../lib/format";
 import { useAsync, usePrefersReducedMotion } from "../lib/hooks";
+import { DarkTip } from "./ui";
 import "./ContourCard.css";
 
 const FORMATION_DEFS: readonly { key: string; label: string; desc: string }[] = [
@@ -161,28 +162,34 @@ export default function ContourCard({
                     : `Snapshot freshness: ${d.freshness ?? "unknown"}`}
                 </span>
                 {isVolFallback && (
-                  <span
-                    className="ct-badge warn"
-                    title="Source reported zero overnight open interest (OI=0). Exposure is estimated from today's trading volume only, not real overnight OI."
+                  <DarkTip
+                    text="Source reported zero overnight open interest (OI=0). Exposure is estimated from today's trading volume only, not real overnight OI."
+                    clickToggle
                   >
-                    OI=0 · Vol fallback
-                  </span>
+                    <span className="ct-badge warn" tabIndex={0}>
+                      OI=0 · Vol fallback
+                    </span>
+                  </DarkTip>
                 )}
                 {isOiZeroSource && (
-                  <span
-                    className="ct-badge muted"
-                    title="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
+                  <DarkTip
+                    text="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
+                    clickToggle
                   >
-                    OI=0 (source)
-                  </span>
+                    <span className="ct-badge muted" tabIndex={0}>
+                      OI=0 (source)
+                    </span>
+                  </DarkTip>
                 )}
                 {hasPartialVolFallback && (
-                  <span
-                    className="ct-badge warn"
-                    title={`${fallbackCellCount} strike/expiry cell${fallbackCellCount === 1 ? "" : "s"} had OI=0 and used today's trading volume fallback instead of overnight OI.`}
+                  <DarkTip
+                    text={`${fallbackCellCount} strike/expiry cell${fallbackCellCount === 1 ? "" : "s"} had OI=0 and used today's trading volume fallback instead of overnight OI.`}
+                    clickToggle
                   >
-                    {fallbackCellCount} OI=0 · Vol fallback cell{fallbackCellCount === 1 ? "" : "s"}
-                  </span>
+                    <span className="ct-badge warn" tabIndex={0}>
+                      {fallbackCellCount} OI=0 · Vol fallback cell{fallbackCellCount === 1 ? "" : "s"}
+                    </span>
+                  </DarkTip>
                 )}
                 {isFixture && <span className="ct-badge demo">Demo / Synthetic fixture</span>}
               </div>
@@ -228,12 +235,14 @@ export default function ContourCard({
                       ? `${strike(wall.strike)} / ${gex(wall.net_gex, { sign: true })}`
                       : "n/a"}
                     {wall && isVolFallback && (
-                      <span
-                        className="ct-mini-fb"
-                        title="Estimated from today's trading volume fallback because source reported OI=0."
+                      <DarkTip
+                        text="Estimated from today's trading volume fallback because source reported OI=0."
+                        clickToggle
                       >
-                        VOL
-                      </span>
+                        <span className="ct-mini-fb" tabIndex={0}>
+                          VOL
+                        </span>
+                      </DarkTip>
                     )}
                   </span>
                 </div>

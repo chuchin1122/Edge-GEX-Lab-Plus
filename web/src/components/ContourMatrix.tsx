@@ -10,6 +10,7 @@ import type {
 import { strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, usePrefersReducedMotion } from "../lib/hooks";
+import { DarkTip } from "./ui";
 import "./ContourMatrix.css";
 
 type ScaleMode = "magma" | "diverging";
@@ -514,83 +515,108 @@ export default function ContourMatrix({
 
         <div className="cm-status-right">
           {!zeroDteExpiry ? (
-            <span className="cm-badge muted" title="No 0DTE column in the current matrix window.">
-              No 0DTE
-            </span>
+            <DarkTip text="No 0DTE column in the current matrix window." clickToggle>
+              <span className="cm-badge muted" tabIndex={0}>
+                No 0DTE
+              </span>
+            </DarkTip>
           ) : evoActive && evo ? (
-            <span
-              className="cm-badge ok"
-              title={`0DTE (${zeroDteExpiry}) self time-series delta vs ${evo.baseline_mode} (${evo.elapsed_min}m ago)`}
+            <DarkTip
+              text={`0DTE (${zeroDteExpiry}) self time-series delta vs ${evo.baseline_mode} (${evo.elapsed_min}m ago)`}
+              clickToggle
             >
-              0DTE Δ{evoBaselineLabel} ({evo.elapsed_min}m)
-            </span>
+              <span className="cm-badge ok" tabIndex={0}>
+                0DTE Δ{evoBaselineLabel} ({evo.elapsed_min}m)
+              </span>
+            </DarkTip>
           ) : evoIsSessionMismatch ? (
-            <span
-              className="cm-badge warn"
-              title={
+            <DarkTip
+              text={
                 evoSessionMismatch
                   ? `Evolution snapshot session (${evoMatched?.session_date ?? "unknown"}) does not match matrix session (${d.session_date_et ?? "unknown"}).`
                   : (evo?.message ?? "Evolution session date mismatch.")
               }
+              clickToggle
             >
-              0DTE session mismatch
-            </span>
+              <span className="cm-badge warn" tabIndex={0}>
+                0DTE session mismatch
+              </span>
+            </DarkTip>
           ) : evo ? (
-            <span className="cm-badge muted" title={`0DTE Δ% unavailable (${evo.reason ?? "off"}): ${evo.message ?? ""}`}>
-              0DTE Δ off
-            </span>
+            <DarkTip
+              text={`0DTE Δ% unavailable (${evo.reason ?? "off"}): ${evo.message ?? ""}`}
+              clickToggle
+            >
+              <span className="cm-badge muted" tabIndex={0}>
+                0DTE Δ off
+              </span>
+            </DarkTip>
           ) : null}
 
           {d.stale && (
-            <span className="cm-badge warn" title="Cache expired (stale)">
-              Cache stale
-            </span>
+            <DarkTip text="Cache expired (stale)" clickToggle>
+              <span className="cm-badge warn" tabIndex={0}>
+                Cache stale
+              </span>
+            </DarkTip>
           )}
           {d.freshness && d.freshness !== "fresh" && (
-            <span
-              className={`cm-badge ${d.freshness === "stale" ? "warn" : "muted"}`}
-              title={
+            <DarkTip
+              text={
                 d.freshness === "stale"
                   ? "Snapshot stale (freshness: stale)"
                   : `Snapshot freshness: ${d.freshness}`
               }
+              clickToggle
             >
-              {d.freshness === "stale" ? "Snapshot stale" : `Freshness: ${d.freshness}`}
-            </span>
+              <span className={`cm-badge ${d.freshness === "stale" ? "warn" : "muted"}`} tabIndex={0}>
+                {d.freshness === "stale" ? "Snapshot stale" : `Freshness: ${d.freshness}`}
+              </span>
+            </DarkTip>
           )}
           {isVolFallback && (
-            <span
-              className="cm-badge warn"
-              title="Source reported zero overnight open interest (OI=0). Displayed exposure is estimated from today's trading volume only, not real overnight OI."
+            <DarkTip
+              text="Source reported zero overnight open interest (OI=0). Displayed exposure is estimated from today's trading volume only, not real overnight OI."
+              clickToggle
             >
-              OI=0 · Vol fb
-            </span>
+              <span className="cm-badge warn" tabIndex={0}>
+                OI=0 · Vol fb
+              </span>
+            </DarkTip>
           )}
           {isOiZeroSource && (
-            <span
-              className="cm-badge muted"
-              title="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
+            <DarkTip
+              text="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
+              clickToggle
             >
-              OI=0
-            </span>
+              <span className="cm-badge muted" tabIndex={0}>
+                OI=0
+              </span>
+            </DarkTip>
           )}
           {!isVolFallback && hasAnyCellFallback && (
-            <span
-              className="cm-badge warn"
-              title={`${fallbackCellCount > 0 ? fallbackCellCount : "Some"} visible matrix cell(s) have OI=0 and use today's trading volume fallback instead of overnight OI.`}
+            <DarkTip
+              text={`${fallbackCellCount > 0 ? fallbackCellCount : "Some"} visible matrix cell(s) have OI=0 and use today's trading volume fallback instead of overnight OI.`}
+              clickToggle
             >
-              {fallbackCellCount > 0 ? `${fallbackCellCount} ` : ""}Vol fb
-            </span>
+              <span className="cm-badge warn" tabIndex={0}>
+                {fallbackCellCount > 0 ? `${fallbackCellCount} ` : ""}Vol fb
+              </span>
+            </DarkTip>
           )}
           {isFixture && (
-            <span className="cm-badge demo" title="Demo / Synthetic fixture">
-              Demo
-            </span>
+            <DarkTip text="Demo / Synthetic fixture" clickToggle>
+              <span className="cm-badge demo" tabIndex={0}>
+                Demo
+              </span>
+            </DarkTip>
           )}
           {spotOutOfRange && (
-            <span className="cm-badge warn" title={`Spot ${spotText} is outside visible +-${d.range_pct}% range`}>
-              Spot out
-            </span>
+            <DarkTip text={`Spot ${spotText} is outside visible +-${d.range_pct}% range`} clickToggle>
+              <span className="cm-badge warn" tabIndex={0}>
+                Spot out
+              </span>
+            </DarkTip>
           )}
         </div>
       </div>
@@ -620,14 +646,18 @@ export default function ContourMatrix({
 
         <div className="cm-scale-right">
           {shortWindowText && (
-            <span className="cm-meta" title={fullWindowTitle}>
-              {shortWindowText}
-            </span>
+            <DarkTip text={fullWindowTitle} clickToggle>
+              <span className="cm-meta" tabIndex={0}>
+                {shortWindowText}
+              </span>
+            </DarkTip>
           )}
           {win && win.clipped_strikes > 0 && (
-            <span className="cm-meta" title={`${win.clipped_strikes} strikes outside +-${d.range_pct}% hidden`}>
-              {win.clipped_strikes} hidden
-            </span>
+            <DarkTip text={`${win.clipped_strikes} strikes outside +-${d.range_pct}% hidden`} clickToggle>
+              <span className="cm-meta" tabIndex={0}>
+                {win.clipped_strikes} hidden
+              </span>
+            </DarkTip>
           )}
           <span
             className={`cm-help-wrap${helpOpen ? " is-open" : ""}`}
@@ -637,13 +667,16 @@ export default function ContourMatrix({
               type="button"
               className="cm-help-btn"
               aria-label="Color scale notes"
+              aria-describedby="cm-scale-help-pop"
               aria-expanded={helpOpen}
-              title={scaleHelpText}
               onClick={() => setHelpOpen((v) => !v)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") setHelpOpen(false);
+              }}
             >
               ?
             </button>
-            <div className="cm-help-pop" role="tooltip">
+            <div id="cm-scale-help-pop" className="cm-help-pop" role="tooltip">
               {scaleHelpText}
             </div>
           </span>

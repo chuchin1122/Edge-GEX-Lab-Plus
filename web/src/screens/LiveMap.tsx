@@ -5,7 +5,7 @@ import GexProfile, { type ProfileLevels } from "../components/GexProfile";
 import ContourCard from "../components/ContourCard";
 import GuidancePanel from "../components/GuidancePanel";
 import { HeatPanel, POS_NOTE, PositionsSwitch, VIEW_OPTIONS, readView, storeView, usePositions, type MapView } from "../components/HeatViews";
-import { Drawer, ErrorState, Icon, Lead, Panel, Seg, Skeleton, usePresent, useTopMeta } from "../components/ui";
+import { DarkTip, Drawer, ErrorState, Icon, Lead, Panel, Seg, Skeleton, usePresent, useTopMeta } from "../components/ui";
 import { SOURCE_CHANGED_EVENT, openSources } from "../components/DataSources";
 import { GEX_UNITS, dayFull, dayShort, distText, gex, int, nyDay, nyTime, nyToday, pct, price, px, signed as signedNum, spotRef, strike } from "../lib/format";
 import { CURRENT_GATE, gateMin } from "../lib/gate";
@@ -546,9 +546,11 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         )}
         <span className="vsep push-right" />
         <div className="group" role="group" aria-label="Expiries">
-          <span className="group-label" title="Opens on the nearest expiry that has not settled. Add expiries with the chips or All; your pick holds until you switch tickers.">
-            Expiry
-          </span>
+          <DarkTip text="Opens on the nearest expiry that has not settled. Add expiries with the chips or All; your pick holds until you switch tickers." clickToggle>
+            <span className="group-label" tabIndex={0}>
+              Expiry
+            </span>
+          </DarkTip>
           {exps.loading && !expList.length
             ? [0, 1, 2, 3].map((i) => <Skeleton key={i} h={28} w={52} />)
             : expList.map((e) => (
@@ -870,9 +872,11 @@ interface Kpi {
 
 function Ref10() {
   return (
-    <span className="ref10" title="Captured at 10:00 ET, not the current chain">
-      10:00
-    </span>
+    <DarkTip text="Captured at 10:00 ET, not the current chain" clickToggle>
+      <span className="ref10" tabIndex={0}>
+        10:00
+      </span>
+    </DarkTip>
   );
 }
 
@@ -1238,9 +1242,11 @@ function MagnitudeRef({ mg, layout, onExplain }: { mg: Magnitude; layout: "grid"
         <div className="mag-head">
           <small>
             Net GEX size
-            <button type="button" className="mag-info" title={magTooltip(mg)} aria-label="What the size of net GEX means" onClick={onExplain}>
-              <Icon name="info" size={12} />
-            </button>
+            <DarkTip text={magTooltip(mg)}>
+              <button type="button" className="mag-info" aria-label="What the size of net GEX means" onClick={onExplain}>
+                <Icon name="info" size={12} />
+              </button>
+            </DarkTip>
           </small>
           <Seg<MagMode>
             label="Net GEX size unit"
@@ -1572,9 +1578,11 @@ function straddleTile(m: GexMap, fut: FutConv | null): Kpi | null {
     <>
       <i style={{ color: "var(--muted)" }} />
       Expected move
-      <span className="mag-info" title={SM_TIP} aria-label="What the expected move means">
-        <Icon name="info" size={12} />
-      </span>
+      <DarkTip text={SM_TIP} clickToggle>
+        <button type="button" className="mag-info" aria-label="What the expected move means">
+          <Icon name="info" size={12} />
+        </button>
+      </DarkTip>
     </>
   );
   const b = sm.band;
@@ -1603,9 +1611,11 @@ function dexTile(dx: Dex, onExplain?: () => void, vol = false): Kpi {
   const label = (
     <>
       DEX
-      <button type="button" className="mag-info" title={DEX_TIP} aria-label="What DEX means" onClick={onExplain}>
-        <Icon name="info" size={12} />
-      </button>
+      <DarkTip text={DEX_TIP}>
+        <button type="button" className="mag-info" aria-label="What DEX means" onClick={onExplain}>
+          <Icon name="info" size={12} />
+        </button>
+      </DarkTip>
     </>
   );
   if (!dx.available || dx.net_usd === null) {
@@ -1640,16 +1650,20 @@ function refSource(vd: VolDrift): string {
 function VolDriftCard({ m, onExplain }: { m: GexMap; onExplain?: () => void }) {
   const vd = m.vol_drift ?? null;
   const chip = (
-    <span className="g-chip" title="No study tests whether IV drift, alone or with the gamma sign, says anything about the moves that follow.">
-      Untested
-    </span>
+    <DarkTip text="No study tests whether IV drift, alone or with the gamma sign, says anything about the moves that follow." clickToggle>
+      <span className="g-chip" tabIndex={0}>
+        Untested
+      </span>
+    </DarkTip>
   );
   const title = (
     <>
       Vol drift
-      <button type="button" className="mag-info" title="ATM implied volatility now against the session's first reading. Rising: the options market is pricing bigger moves. Falling: smaller." aria-label="How Vol drift is calculated" onClick={onExplain}>
-        <Icon name="info" size={12} />
-      </button>
+      <DarkTip text="ATM implied volatility now against the session's first reading. Rising: the options market is pricing bigger moves. Falling: smaller.">
+        <button type="button" className="mag-info" aria-label="How Vol drift is calculated" onClick={onExplain}>
+          <Icon name="info" size={12} />
+        </button>
+      </DarkTip>
     </>
   );
   if (!vd) {
@@ -1672,9 +1686,18 @@ function VolDriftCard({ m, onExplain }: { m: GexMap; onExplain?: () => void }) {
           <div className="vd-head">
             <span className={`vd-word ${vd.label ?? "none"}`}>{word ?? "No reference yet"}</span>
             {vd.change_pts !== null && (
-              <span className="vd-chg" title={vd.threshold_pts !== null ? `Flat while the change is under ${vd.threshold_pts.toFixed(2)} vol points (the larger of ${vd.flat_min_pts} point and ${Math.round(vd.flat_rel * 100)}% of the reference IV)` : undefined}>
-                {signedNum(vd.change_pts, 1)} vol pts
-              </span>
+              <DarkTip
+                text={
+                  vd.threshold_pts !== null
+                    ? `Flat while the change is under ${vd.threshold_pts.toFixed(2)} vol points (the larger of ${vd.flat_min_pts} point and ${Math.round(vd.flat_rel * 100)}% of the reference IV)`
+                    : null
+                }
+                clickToggle
+              >
+                <span className="vd-chg" tabIndex={vd.threshold_pts !== null ? 0 : undefined}>
+                  {signedNum(vd.change_pts, 1)} vol pts
+                </span>
+              </DarkTip>
             )}
           </div>
           <div className="vd-row">
