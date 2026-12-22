@@ -68,6 +68,28 @@
   border-color: rgba(183, 148, 244, 0.45);
 }
 
+.ct-badge.muted {
+  color: var(--muted-2, #8a8598);
+  border-color: var(--line-2, #2a2235);
+}
+
+.ct-wall-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.ct-mini-fb {
+  font: 700 9px/1 var(--mono);
+  letter-spacing: 0.04em;
+  color: #f5b961;
+  border: 1px solid rgba(245, 185, 97, 0.5);
+  background: rgba(245, 185, 97, 0.1);
+  border-radius: 3px;
+  padding: 2px 4px;
+}
+
 .ct-grid {
   display: grid;
   gap: 6px;

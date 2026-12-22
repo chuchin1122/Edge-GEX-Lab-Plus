@@ -835,6 +835,12 @@ export interface ContourView {
   unit?: string;
   aggregation?: {
     warnings?: string[];
+    oi_total?: number;
+    oi_zero_contracts?: number;
+    volume_total?: number;
+    oi_all_zero?: boolean;
+    volume_fallback?: boolean;
+    volume_fallback_cells?: number;
   };
 }
 
@@ -865,6 +871,7 @@ export interface ContourMatrixData {
   expirations?: string[];
   strikes?: number[];
   cells?: (number | null)[][];
+  cell_vol_fallback?: boolean[][];
   row_totals?: (number | null)[];
   max_abs_cell?: number;
   max_abs_row_total?: number;
@@ -877,6 +884,12 @@ export interface ContourMatrixData {
     merged_contracts?: number;
     skip_reasons?: Record<string, number>;
     warnings?: string[];
+    oi_total?: number;
+    oi_zero_contracts?: number;
+    volume_total?: number;
+    oi_all_zero?: boolean;
+    volume_fallback?: boolean;
+    volume_fallback_cells?: number;
   };
 }
 

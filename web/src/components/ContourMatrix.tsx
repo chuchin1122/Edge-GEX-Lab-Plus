@@ -20,6 +20,7 @@ interface HoverState {
   value: number | null;
   isMaxPos: boolean;
   isMaxAbs: boolean;
+  volFallback?: boolean;
   evo?: ContourEvolutionRow;
   x: number;
   y: number;
@@ -165,6 +166,7 @@ export default function ContourMatrix({
   const strikes = d?.strikes ?? [];
   const expirations = d?.expirations ?? [];
   const cells = d?.cells ?? [];
+  const cellVolFallback = d?.cell_vol_fallback ?? [];
   const rowTotals = d?.row_totals ?? [];
   const spot = d?.spot;
   const zeroDteExpiry =
@@ -283,6 +285,10 @@ export default function ContourMatrix({
   const maxRowAbs = d.max_abs_row_total ?? 0;
   const win = d.coverage_window;
   const isFixture = Boolean(d.aggregation?.warnings?.includes("Synthetic fixture"));
+  const isVolFallback = Boolean(d.aggregation?.volume_fallback);
+  const isOiZeroSource = Boolean(!isVolFallback && d.positions === "oi" && d.aggregation?.oi_all_zero);
+  const fallbackCellCount = d.aggregation?.volume_fallback_cells ?? 0;
+  const hasAnyCellFallback = isVolFallback || fallbackCellCount > 0 || cellVolFallback.some((row) => row.some(Boolean));
   const unit = d.unit ?? "usd_per_1pct_move";
   const spotText =
     spot !== undefined
@@ -322,6 +328,7 @@ export default function ContourMatrix({
     isMaxPos: boolean,
     isMaxAbs: boolean,
     evoRow?: ContourEvolutionRow,
+    volFallback?: boolean,
   ) => {
     const box = boxRef.current;
     if (!box) return;
@@ -332,6 +339,7 @@ export default function ContourMatrix({
       value,
       isMaxPos,
       isMaxAbs,
+      volFallback,
       evo: evoRow,
       x: e.clientX - r.left + box.scrollLeft + 12,
       y: e.clientY - r.top + box.scrollTop + 12,
@@ -394,6 +402,30 @@ export default function ContourMatrix({
         <span className={`cm-badge ${d.freshness === "stale" ? "warn" : d.freshness === "fresh" ? "ok" : ""}`}>
           {d.freshness === "stale" ? "Snapshot stale (freshness: stale)" : `Snapshot freshness: ${d.freshness ?? "unknown"}`}
         </span>
+        {isVolFallback && (
+          <span
+            className="cm-badge warn"
+            title="Source reported zero overnight open interest (OI=0). Displayed exposure is estimated from today's trading volume only, not real overnight OI."
+          >
+            OI=0 · Vol fallback
+          </span>
+        )}
+        {isOiZeroSource && (
+          <span
+            className="cm-badge muted"
+            title="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
+          >
+            OI=0 (source)
+          </span>
+        )}
+        {!isVolFallback && hasAnyCellFallback && (
+          <span
+            className="cm-badge warn"
+            title={`${fallbackCellCount > 0 ? fallbackCellCount : "Some"} matrix cell(s) have OI=0 and use today's trading volume fallback instead of overnight OI.`}
+          >
+            {fallbackCellCount > 0 ? `${fallbackCellCount} ` : ""}OI=0 · Vol fallback cell{fallbackCellCount === 1 ? "" : "s"}
+          </span>
+        )}
         {isFixture && <span className="cm-badge demo">Demo / Synthetic fixture</span>}
         {win?.min_expiry && win?.max_expiry && (
           <span className="cm-meta" title="Matrix always shows the full cached multi-expiry window; top EXPIRY selector does not filter out columns here.">
@@ -503,14 +535,15 @@ export default function ContourMatrix({
                   }
                   const isMaxAbs = stats.maxAbs > 0 && Math.abs(v) === stats.maxAbs;
                   const isMaxPos = stats.maxPos !== null && v === stats.maxPos;
+                  const isCellFb = Boolean(cellVolFallback[i]?.[j] ?? isVolFallback);
                   const paint = cellPaint(v);
-                  const cls = `${isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : ""} ${selCls}`.trim();
+                  const cls = `${isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : ""} ${isCellFb ? "cm-vol-fb" : ""} ${selCls}`.trim();
                   return (
                     <td
                       key={exp}
                       className={cls}
                       style={{ background: paint.bg, color: paint.fg }}
-                      onMouseMove={(e) => onMove(e, k, exp, v, isMaxPos, isMaxAbs, isZero && evo?.available ? er : undefined)}
+                      onMouseMove={(e) => onMove(e, k, exp, v, isMaxPos, isMaxAbs, isZero && evo?.available ? er : undefined, isCellFb)}
                     >
                       {pill ? (
                         <span className="cm-cell-inner">
@@ -528,8 +561,16 @@ export default function ContourMatrix({
                 ) : (() => {
                   const rt = rowTotals[i] as number;
                   const paint = rowPaint(rt);
+                  const rowAllFb =
+                    isVolFallback ||
+                    (cells[i] ?? []).some((val, colIdx) => val !== null && Boolean(cellVolFallback[i]?.[colIdx])) &&
+                      (cells[i] ?? []).every((val, colIdx) => val === null || Boolean(cellVolFallback[i]?.[colIdx]));
                   return (
-                    <td className="net" style={{ background: paint.bg, color: paint.fg }}>
+                    <td
+                      className={`net${rowAllFb ? " cm-vol-fb" : ""}`}
+                      style={{ background: paint.bg, color: paint.fg }}
+                      title={rowAllFb ? "All visible contracts at this strike have OI=0 and use today's volume fallback." : undefined}
+                    >
                       {compactGex(rt)}
                     </td>
                   );
@@ -553,6 +594,11 @@ export default function ContourMatrix({
               <div>
                 net_gex: {hover.value > 0 ? "+" : ""}
                 {hover.value.toLocaleString("en-US", { maximumFractionDigits: 2 })} <code>{unit}</code>
+              </div>
+            )}
+            {hover.volFallback && (
+              <div className="cm-tip-warn">
+                OI=0 · Vol fallback — estimated from today&apos;s volume only (not overnight OI).
               </div>
             )}
             {hover.evo && (
@@ -584,6 +630,9 @@ export default function ContourMatrix({
         <span><i className="cm-sw ext-abs" /> max |cell|</span>
         <span><i className="cm-sw ext-pos" /> max positive (if distinct)</span>
         <span><i className="cm-sw miss" /> missing (no valid contract, shown as —)</span>
+        {hasAnyCellFallback && (
+          <span><i className="cm-sw vol-fb" /> OI=0 · vol fallback</span>
+        )}
         <span className="cm-meta">
           Unit: <code>{unit}</code>. Same aggregation as ContourCard (sidebar uses full chain and excludes 0DTE for dominant_wall).
         </span>

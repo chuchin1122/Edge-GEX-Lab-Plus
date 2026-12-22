@@ -53,6 +53,80 @@ def _is_positive_finite(value: Any) -> bool:
     )
 
 
+def _scan_raw_oi_vol(
+    contracts: list[Contract],
+) -> tuple[
+    int,
+    int,
+    int,
+    int,
+    int,
+    dict[tuple[float, str], int],
+    dict[tuple[float, str], int],
+]:
+    """Compute raw OI and volume totals across unique valid contracts BEFORE `service.with_volume()`."""
+    oi_total = 0
+    oi_zero_contracts = 0
+    volume_total = 0
+    volume_applied_contracts = 0
+    raw_valid_count = 0
+    cell_oi: dict[tuple[float, str], int] = defaultdict(int)
+    cell_vol_applied: dict[tuple[float, str], int] = defaultdict(int)
+    seen_symbols: set[str] = set()
+
+    for c in contracts:
+        if not c.valid:
+            continue
+        if c.gex is None or isinstance(c.gex, bool) or not math.isfinite(c.gex):
+            continue
+        if not _is_positive_finite(c.strike) or not isinstance(c.expiry, date):
+            continue
+        symbol = (c.symbol or "").strip()
+        if symbol:
+            if symbol in seen_symbols:
+                continue
+            seen_symbols.add(symbol)
+
+        c_oi = (
+            int(c.oi)
+            if isinstance(c.oi, (int, float))
+            and not isinstance(c.oi, bool)
+            and math.isfinite(c.oi)
+            and c.oi > 0
+            else 0
+        )
+        c_vol = (
+            int(c.volume)
+            if isinstance(c.volume, (int, float))
+            and not isinstance(c.volume, bool)
+            and math.isfinite(c.volume)
+            and c.volume > 0
+            else 0
+        )
+        raw_valid_count += 1
+        oi_total += c_oi
+        volume_total += c_vol
+        if c_oi == 0:
+            oi_zero_contracts += 1
+
+        key = (float(c.strike), c.expiry.isoformat())
+        cell_oi[key] += c_oi
+        # Match service.with_volume(): volume is only added when gamma is present.
+        if c_vol > 0 and c.gamma is not None:
+            volume_applied_contracts += 1
+            cell_vol_applied[key] += c_vol
+
+    return (
+        raw_valid_count,
+        oi_total,
+        oi_zero_contracts,
+        volume_total,
+        volume_applied_contracts,
+        cell_oi,
+        cell_vol_applied,
+    )
+
+
 def _build_snapshot(
     chain: Chain,
     *,
@@ -70,15 +144,29 @@ def _build_snapshot(
     if valuation is None or valuation.tzinfo is None:
         raise ValueError("chain valuation timestamp must be timezone-aware.")
 
-    contracts: list[Contract] = chain.contracts or []
+    raw_contracts: list[Contract] = chain.contracts or []
     warnings: list[str] = list(chain.warnings or [])
 
+    (
+        raw_valid_count,
+        oi_total,
+        oi_zero_contracts,
+        volume_total,
+        volume_applied_contracts,
+        raw_cell_oi,
+        raw_cell_vol_applied,
+    ) = _scan_raw_oi_vol(raw_contracts)
+    oi_all_zero = raw_valid_count > 0 and oi_total == 0
+    volume_fallback = False
+
+    contracts = raw_contracts
     if positions == "oi_vol":
-        has_volume = any(c.valid and (c.volume or 0) > 0 for c in contracts)
+        has_volume = any(c.valid and (c.volume or 0) > 0 for c in raw_contracts)
         if has_volume:
             from gexlab import service
 
-            contracts = service.with_volume(contracts, float(spot))
+            contracts = service.with_volume(raw_contracts, float(spot))
+            volume_fallback = oi_all_zero and volume_applied_contracts > 0
         else:
             warnings.append(
                 "No contract volume available for oi_vol; falling back to open-interest GEX."
@@ -146,6 +234,16 @@ def _build_snapshot(
             raise ValueError("data_freshness_seconds must be a non-negative finite number.")
         snapshot["_meta"] = {"data_freshness_seconds": float(data_freshness_seconds)}
 
+    volume_fallback_cells = (
+        sum(
+            1
+            for key in totals
+            if raw_cell_oi.get(key, 0) == 0 and raw_cell_vol_applied.get(key, 0) > 0
+        )
+        if positions == "oi_vol"
+        else 0
+    )
+
     stats: dict[str, Any] = {
         "total_contracts": total_contracts,
         "valid_contracts": valid_contracts,
@@ -155,6 +253,12 @@ def _build_snapshot(
         "merged_contracts": valid_contracts - len(cells),
         "skip_reasons": dict(sorted(skip_reasons.items())),
         "warnings": warnings,
+        "oi_total": oi_total,
+        "oi_zero_contracts": oi_zero_contracts,
+        "volume_total": volume_total,
+        "oi_all_zero": oi_all_zero,
+        "volume_fallback": volume_fallback,
+        "volume_fallback_cells": volume_fallback_cells,
     }
     return snapshot, stats
 
@@ -293,6 +397,7 @@ def matrix_from_chain(
     ):
         raise ValueError("range_pct must be > 0 and <= 10.")
 
+    _, _, _, _, _, raw_cell_oi, raw_cell_vol_applied = _scan_raw_oi_vol(chain.contracts or [])
     snapshot, stats = _build_snapshot(
         chain,
         positions=positions,
@@ -322,23 +427,33 @@ def matrix_from_chain(
     clipped_strikes = len(all_strikes) - len(strikes)
 
     cells: list[list[float | None]] = []
+    cell_vol_fallback: list[list[bool]] = []
     row_totals: list[float | None] = []
     max_abs_cell = 0.0
     max_abs_row_total = 0.0
 
     for k in strikes:
         row: list[float | None] = []
+        fb_row: list[bool] = []
         total = 0.0
         has_any = False
         for exp in expirations:
             val = grid.get((k, exp))
             row.append(val)
+            is_fb = (
+                positions == "oi_vol"
+                and val is not None
+                and raw_cell_oi.get((k, exp), 0) == 0
+                and raw_cell_vol_applied.get((k, exp), 0) > 0
+            )
+            fb_row.append(is_fb)
             if val is not None:
                 has_any = True
                 total += val
                 if abs(val) > max_abs_cell:
                     max_abs_cell = abs(val)
         cells.append(row)
+        cell_vol_fallback.append(fb_row)
         if has_any:
             row_totals.append(total)
             if abs(total) > max_abs_row_total:
@@ -377,6 +492,7 @@ def matrix_from_chain(
         "expirations": expirations,
         "strikes": strikes,
         "cells": cells,
+        "cell_vol_fallback": cell_vol_fallback,
         "row_totals": row_totals,
         "max_abs_cell": max_abs_cell,
         "max_abs_row_total": max_abs_row_total,

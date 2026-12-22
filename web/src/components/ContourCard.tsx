@@ -60,6 +60,8 @@ export default function ContourCard({
   );
   const d = res.data && res.data.ticker === ticker && res.data.positions === positions ? res.data : null;
   const isFixture = Boolean(d?.aggregation?.warnings?.includes("Synthetic fixture"));
+  const isVolFallback = Boolean(d?.aggregation?.volume_fallback);
+  const isOiZeroSource = Boolean(!isVolFallback && d?.positions === "oi" && d?.aggregation?.oi_all_zero);
   const wall = d?.key_levels?.dominant_wall ?? null;
   const unit = d?.unit ?? "usd_per_1pct_move";
   const posText = positionNote(d?.formation_position);
@@ -105,6 +107,22 @@ export default function ContourCard({
                     ? "Snapshot stale (freshness: stale)"
                     : `Snapshot freshness: ${d.freshness ?? "unknown"}`}
                 </span>
+                {isVolFallback && (
+                  <span
+                    className="ct-badge warn"
+                    title="Source reported zero overnight open interest (OI=0). Exposure is estimated from today's trading volume only, not real overnight OI."
+                  >
+                    OI=0 · Vol fallback
+                  </span>
+                )}
+                {isOiZeroSource && (
+                  <span
+                    className="ct-badge muted"
+                    title="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
+                  >
+                    OI=0 (source)
+                  </span>
+                )}
                 {isFixture && <span className="ct-badge demo">Demo / Synthetic fixture</span>}
               </div>
 
@@ -144,10 +162,18 @@ export default function ContourCard({
 
                 <div className="ct-row">
                   <span className="ct-label">dominant_wall</span>
-                  <span className="ct-value">
+                  <span className="ct-value ct-wall-val">
                     {wall
                       ? `${strike(wall.strike)} / ${gex(wall.net_gex, { sign: true })}`
                       : "n/a"}
+                    {wall && isVolFallback && (
+                      <span
+                        className="ct-mini-fb"
+                        title="Estimated from today's trading volume fallback because source reported OI=0."
+                      >
+                        VOL
+                      </span>
+                    )}
                   </span>
                 </div>
               </div>

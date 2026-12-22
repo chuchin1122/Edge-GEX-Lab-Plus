@@ -345,3 +345,86 @@ def test_api_contour_matrix_demo_and_degraded(monkeypatch):
     r_err = client.get("/api/contour/matrix", params={"ticker": "SPY"})
     assert r_err.status_code == 200
     assert r_err.json()["available"] is False and r_err.json()["reason"] == "matrix_error"
+
+
+def test_oi_zero_and_volume_fallback_metadata_and_matrix_flags():
+    d0 = date(2026, 10, 16)
+    d1 = date(2026, 10, 19)
+
+    def _c(sym: str, strike: float, exp: date, opt_type: str, oi: int, vol: int, gamma: float = 0.02, gex: float = 0.0):
+        return Contract(
+            symbol=sym,
+            root="SPXW",
+            expiry=exp,
+            settlement="PM",
+            strike=strike,
+            type=opt_type,
+            multiplier=100,
+            oi=oi,
+            volume=vol,
+            gamma=gamma,
+            iv=0.20,
+            gex=gex,
+            T=0.01,
+            valid=True,
+        )
+
+    # 1. All-zero OI + positive volume with gamma -> pure OI mode sets oi_all_zero=True, volume_fallback=False.
+    zero_oi_chain = _chain(
+        [
+            _c("C100_0", 100.0, d0, "call", oi=0, vol=500, gamma=0.02, gex=0.0),
+            _c("P100_0", 100.0, d0, "put", oi=0, vol=200, gamma=0.02, gex=0.0),
+            _c("C102_1", 102.0, d1, "call", oi=0, vol=300, gamma=0.01, gex=0.0),
+        ],
+        spot=100.0,
+    )
+    m_oi = contour_adapter.matrix_from_chain(zero_oi_chain, positions="oi", range_pct=5.0)
+    assert m_oi["aggregation"]["oi_total"] == 0
+    assert m_oi["aggregation"]["oi_zero_contracts"] == 3
+    assert m_oi["aggregation"]["volume_total"] == 1000
+    assert m_oi["aggregation"]["oi_all_zero"] is True
+    assert m_oi["aggregation"]["volume_fallback"] is False
+    assert m_oi["aggregation"]["volume_fallback_cells"] == 0
+    assert m_oi["cell_vol_fallback"] == [[False, False], [False, False]]
+
+    # 2. Same all-zero OI chain in oi_vol mode -> volume_fallback=True and cells marked True where data exists.
+    m_vol = contour_adapter.matrix_from_chain(zero_oi_chain, positions="oi_vol", range_pct=5.0)
+    assert m_vol["aggregation"]["oi_total"] == 0
+    assert m_vol["aggregation"]["oi_zero_contracts"] == 3
+    assert m_vol["aggregation"]["volume_total"] == 1000
+    assert m_vol["aggregation"]["oi_all_zero"] is True
+    assert m_vol["aggregation"]["volume_fallback"] is True
+    assert m_vol["aggregation"]["volume_fallback_cells"] == 2
+    # strikes=[102, 100], expirations=[d0, d1]
+    assert m_vol["cell_vol_fallback"] == [[False, True], [True, False]]
+
+    # 3. Normal chain with positive OI -> oi_all_zero=False, volume_fallback=False.
+    normal_chain = _chain(
+        [
+            _c("C100_0", 100.0, d0, "call", oi=400, vol=100, gamma=0.02, gex=800.0),
+            _c("C102_1", 102.0, d1, "call", oi=250, vol=50, gamma=0.01, gex=250.0),
+        ],
+        spot=100.0,
+    )
+    m_norm = contour_adapter.matrix_from_chain(normal_chain, positions="oi_vol", range_pct=5.0)
+    assert m_norm["aggregation"]["oi_total"] == 650
+    assert m_norm["aggregation"]["oi_zero_contracts"] == 0
+    assert m_norm["aggregation"]["oi_all_zero"] is False
+    assert m_norm["aggregation"]["volume_fallback"] is False
+    assert m_norm["aggregation"]["volume_fallback_cells"] == 0
+    assert m_norm["cell_vol_fallback"] == [[False, False], [False, False]]
+
+    # 4. Mixed chain (one cell OI=0 + vol>0, another cell OI>0) -> only the OI=0 cell is flagged.
+    mixed_chain = _chain(
+        [
+            _c("C100_0", 100.0, d0, "call", oi=0, vol=120, gamma=0.02, gex=0.0),
+            _c("C102_1", 102.0, d1, "call", oi=300, vol=80, gamma=0.01, gex=300.0),
+        ],
+        spot=100.0,
+    )
+    m_mix = contour_adapter.matrix_from_chain(mixed_chain, positions="oi_vol", range_pct=5.0)
+    assert m_mix["aggregation"]["oi_total"] == 300
+    assert m_mix["aggregation"]["oi_all_zero"] is False
+    assert m_mix["aggregation"]["volume_fallback"] is False
+    assert m_mix["aggregation"]["volume_fallback_cells"] == 1
+    assert m_mix["cell_vol_fallback"] == [[False, False], [True, False]]
