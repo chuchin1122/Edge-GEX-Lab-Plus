@@ -13,7 +13,6 @@ import { useAsync } from "../lib/hooks";
 import "./ContourMatrix.css";
 
 type ScaleMode = "magma" | "diverging";
-type LayoutMode = "multi" | "single";
 
 interface HoverState {
   strike: number;
@@ -44,15 +43,6 @@ function readScale(): ScaleMode {
     return window.localStorage.getItem(SCALE_KEY) === "diverging" ? "diverging" : "magma";
   } catch {
     return "magma";
-  }
-}
-
-const LAYOUT_KEY = "gexlab.contourLayout";
-function readLayout(): LayoutMode {
-  try {
-    return window.localStorage.getItem(LAYOUT_KEY) === "single" ? "single" : "multi";
-  } catch {
-    return "multi";
   }
 }
 
@@ -135,21 +125,11 @@ export default function ContourMatrix({
   refreshKey: string | null;
 }) {
   const [scale, setScaleState] = useState<ScaleMode>(readScale);
-  const [layout, setLayoutState] = useState<LayoutMode>(readLayout);
-  const [singleExp, setSingleExp] = useState<string | null>(null);
   const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
   const setScale = (m: ScaleMode) => {
     setScaleState(m);
     try {
       window.localStorage.setItem(SCALE_KEY, m);
-    } catch {
-      /* ignore */
-    }
-  };
-  const setLayout = (l: LayoutMode) => {
-    setLayoutState(l);
-    try {
-      window.localStorage.setItem(LAYOUT_KEY, l);
     } catch {
       /* ignore */
     }
@@ -209,21 +189,6 @@ export default function ContourMatrix({
   const spotOutOfRange =
     spot !== undefined && strikes.length > 0 && (spot > strikes[0] || spot < strikes[strikes.length - 1]);
 
-  const defaultSingleIdx = useMemo(() => {
-    if (!expirations.length) return 0;
-    const zeroIdx = d?.session_date_et ? expirations.indexOf(d.session_date_et) : -1;
-    return zeroIdx >= 0 ? zeroIdx : 0;
-  }, [expirations, d?.session_date_et]);
-
-  const activeSingleIdx = useMemo(() => {
-    if (!expirations.length) return 0;
-    if (singleExp) {
-      const idx = expirations.indexOf(singleExp);
-      if (idx >= 0) return idx;
-    }
-    return defaultSingleIdx;
-  }, [expirations, singleExp, defaultSingleIdx]);
-
   const stats = useMemo(() => {
     let minVal = Infinity;
     let maxVal = -Infinity;
@@ -235,23 +200,13 @@ export default function ContourMatrix({
     let hasRow = false;
 
     for (const row of cells) {
-      if (layout === "single") {
-        const v = row[activeSingleIdx] ?? null;
+      for (const v of row) {
         if (v === null || !Number.isFinite(v)) continue;
         hasValue = true;
         if (v < minVal) minVal = v;
         if (v > maxVal) maxVal = v;
         if (v > 0 && v > maxPos) maxPos = v;
         if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
-      } else {
-        for (const v of row) {
-          if (v === null || !Number.isFinite(v)) continue;
-          hasValue = true;
-          if (v < minVal) minVal = v;
-          if (v > maxVal) maxVal = v;
-          if (v > 0 && v > maxPos) maxPos = v;
-          if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
-        }
       }
     }
     for (const rv of rowTotals) {
@@ -271,17 +226,17 @@ export default function ContourMatrix({
       rowMin: hasRow ? rowMin : 0,
       rowMax: hasRow ? rowMax : 0,
     };
-  }, [cells, rowTotals, layout, activeSingleIdx]);
+  }, [cells, rowTotals]);
 
   useEffect(() => {
     const box = boxRef.current;
     if (!box || !d?.available || !strikes.length) return;
-    const key = `${d.ticker}|${d.range_pct}|${d.positions}|${layout}|${activeSingleIdx}`;
+    const key = `${d.ticker}|${d.range_pct}|${d.positions}`;
     if (centeredRef.current === key) return;
     const row = box.querySelector("tr.cm-spot") as HTMLElement | null;
     if (row) box.scrollTop = Math.max(0, row.offsetTop - box.clientHeight / 2);
     centeredRef.current = key;
-  }, [d, strikes.length, layout, activeSingleIdx]);
+  }, [d, strikes.length]);
 
   if (res.loading && !d) {
     return <div className="cm-empty" style={{ height }}>Loading matrix...</div>;
@@ -361,19 +316,8 @@ export default function ContourMatrix({
     });
   };
 
-  const activeExpiry = expirations[activeSingleIdx] ?? expirations[0];
-  const activeDte = activeExpiry ? dteLabel(activeExpiry, d.session_date_et) : "";
-  const spotChangePct =
-    evo?.available &&
-    evo.latest_spot !== undefined &&
-    evo.baseline_spot !== undefined &&
-    evo.baseline_spot > 0
-      ? ((evo.latest_spot - evo.baseline_spot) / evo.baseline_spot) * 100
-      : null;
-
   const renderDeltaPill = (er: ContourEvolutionRow | undefined) => {
-    if (!evo?.available) return <span className="cm-pill-none">—</span>;
-    if (!er) return null;
+    if (!evo?.available || !er) return null;
     if (er.status === "changed" && er.delta_pct_abs !== null) {
       return (
         <span className={`cm-pill ${er.delta_pct_abs >= 0 ? "up" : "dn"}`}>
@@ -391,15 +335,6 @@ export default function ContourMatrix({
   return (
     <div className="cm-wrap">
       <div className="cm-status">
-        <div className="seg" role="group" aria-label="Matrix layout">
-          <button type="button" aria-pressed={layout === "multi"} onClick={() => setLayout("multi")}>
-            Multi
-          </button>
-          <button type="button" aria-pressed={layout === "single"} onClick={() => setLayout("single")}>
-            Single
-          </button>
-        </div>
-
         <div className="seg" role="group" aria-label="Matrix color scale">
           <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
             Magma
@@ -408,21 +343,6 @@ export default function ContourMatrix({
             Diverging
           </button>
         </div>
-
-        {layout === "single" && expirations.length > 1 && (
-          <select
-            className="cm-exp-select"
-            aria-label="Single column expiration"
-            value={activeExpiry}
-            onChange={(e) => setSingleExp(e.target.value)}
-          >
-            {expirations.map((exp) => (
-              <option key={exp} value={exp}>
-                {exp.slice(5).replace("-", "/")} · {dteLabel(exp, d.session_date_et)}
-              </option>
-            ))}
-          </select>
-        )}
 
         <div className="seg" role="group" aria-label="Evolution baseline">
           {BASELINE_OPTIONS.map((b) => (
@@ -472,8 +392,7 @@ export default function ContourMatrix({
             <span className="cm-meta">max {compactGex(stats.maxVal)}</span>
             <span className="cm-meta">
               Magma maps visible cell net_gex monotonically across [min, max] (deep purple = min, bright yellow = max
-              {zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""}).
-              {layout === "multi" ? " Net column uses its own [min, max]." : ` Single column: ${activeExpiry}.`}
+              {zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""}). Net column uses its own [min, max].
               {" "}Color = relative extremes; sign = number; do not compare colors across tickers or timestamps.
             </span>
           </>
@@ -484,97 +403,14 @@ export default function ContourMatrix({
             <span className="cm-sw pos" />
             <span className="cm-meta">positive</span>
             <span className="cm-meta">
-              Diverging scale centers at $0 using visible max |cell| = {compactGex(stats.maxAbs)}.
-              {layout === "multi" ? ` Net column uses max |row| = ${compactGex(maxRowAbs)}.` : ` Single column: ${activeExpiry}.`}
+              Diverging scale centers at $0 using visible max |cell| = {compactGex(stats.maxAbs)}. Net column uses max |row| = {compactGex(maxRowAbs)}.
               {" "}Do not compare colors across tickers or timestamps.
             </span>
           </>
         )}
       </div>
 
-      <div
-        className={`cm-box ${layout === "single" ? "cm-box-single" : ""}`}
-        ref={boxRef}
-        style={{ maxHeight: Math.max(320, height - 74) }}
-        onMouseLeave={() => setHover(null)}
-      >
-        {layout === "single" ? (
-          <div className="cm-single-wrap">
-            <div className="cm-single-head">
-              <div className="cm-single-id">
-                <span className="cm-single-ticker">{d.ticker}</span>
-                <span className="cm-single-exp">
-                  {activeExpiry.slice(5).replace("-", "/")} · {activeDte}
-                </span>
-              </div>
-              <div className="cm-single-spot">
-                <span className="cm-single-price">{spotText}</span>
-                {spotChangePct !== null ? (
-                  <span
-                    className={`cm-single-chg ${spotChangePct >= 0 ? "up" : "dn"}`}
-                    title={`Spot change vs ${evo?.baseline_mode} baseline (${evo?.baseline_at ?? ""})`}
-                  >
-                    {spotChangePct >= 0 ? "+" : ""}
-                    {spotChangePct.toFixed(2)}% vs {evo?.baseline_mode}
-                  </span>
-                ) : (
-                  <span className="cm-single-chg flat" title="Change vs baseline unavailable (requires >= 2 live snapshots)">
-                    —
-                  </span>
-                )}
-              </div>
-            </div>
-            <table className="cm-single-table">
-              <tbody>
-                {strikes.map((k, i) => {
-                  const v = cells[i]?.[activeSingleIdx] ?? null;
-                  const er = evoByStrike.get(Math.round(k * 10000) / 10000);
-                  const isSpot = i === spotIdx;
-                  const isMissing = v === null;
-                  const isMaxAbs = !isMissing && stats.maxAbs > 0 && Math.abs(v) === stats.maxAbs;
-                  const isMaxPos = !isMissing && stats.maxPos !== null && v === stats.maxPos;
-                  const paint = isMissing ? null : cellPaint(v);
-                  const extCls = isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : "";
-                  return (
-                    <tr
-                      key={k}
-                      className={`cm-single-row ${isSpot ? "cm-spot" : ""} ${isMissing ? "cm-single-missing" : ""} ${extCls}`}
-                      style={paint ? { background: paint.bg, color: paint.fg } : undefined}
-                    >
-                      <td
-                        className="cm-s-strike"
-                        onMouseMove={(e) => onMove(e, k, activeExpiry, v, isMaxPos, isMaxAbs)}
-                      >
-                        {fut ? futPx(toFut(k, fut)) : fmtStrike(k)}
-                        {isSpot && (
-                          <span className="cm-spot-pill" aria-label={`Spot ${spotText}`}>
-                            <i className="cm-spot-dot" />
-                            {spotText}
-                          </span>
-                        )}
-                      </td>
-                      <td
-                        className={`cm-s-delta ${evo?.available ? "" : "cm-delta-off"}`}
-                        title="Row-level Δ% vs baseline across expirations"
-                        onMouseMove={(e) =>
-                          er && onMove(e, k, `Δ vs ${evo?.baseline_mode ?? baseline}`, er.delta_gex, false, false, er)
-                        }
-                      >
-                        {renderDeltaPill(er)}
-                      </td>
-                      <td
-                        className="cm-s-val"
-                        onMouseMove={(e) => onMove(e, k, activeExpiry, v, isMaxPos, isMaxAbs)}
-                      >
-                        {isMissing ? "—" : compactGex(v)}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : (
+      <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 74) }} onMouseLeave={() => setHover(null)}>
         <table>
           <thead>
             <tr>
@@ -652,7 +488,6 @@ export default function ContourMatrix({
             })}
           </tbody>
         </table>
-        )}
 
         {hover && (
           <div className="cm-tip" style={{ left: hover.x, top: hover.y }}>
