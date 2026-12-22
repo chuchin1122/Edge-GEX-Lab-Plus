@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ContourView, HeatPositions } from "../api/types";
 import { gex, strike } from "../lib/format";
-import { useAsync } from "../lib/hooks";
+import { useAsync, useContourMotion, usePrefersReducedMotion } from "../lib/hooks";
 import "./ContourCard.css";
 
 const FORMATION_DEFS: readonly { key: string; label: string; desc: string }[] = [
@@ -53,6 +53,9 @@ export default function ContourCard({
   refreshKey: string | null;
 }) {
   const [open, setOpen] = useState(true);
+  const [motionPref] = useContourMotion();
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const motionEnabled = motionPref && !prefersReducedMotion;
   const res = useAsync<ContourView>(
     () => api.contour(ticker, positions),
     [ticker, positions, refreshKey],
@@ -67,6 +70,50 @@ export default function ContourCard({
   const wall = d?.key_levels?.dominant_wall ?? null;
   const unit = d?.unit ?? "usd_per_1pct_move";
   const posText = positionNote(d?.formation_position);
+  const isRefreshing = Boolean(open && d && res.loading);
+
+  const [changedRows, setChangedRows] = useState<{ formation: boolean; wall: boolean }>({
+    formation: false,
+    wall: false,
+  });
+  const prevCardRef = useRef<{ scope: string; formationKey: string; wallKey: string } | null>(null);
+  const flashTimerRef = useRef<number | null>(null);
+
+  const formationKey = d?.available ? `${d.formation ?? ""}|${d.formation_position ?? ""}` : "";
+  const wallKey = d?.available ? `${wall?.strike ?? ""}|${wall?.net_gex ?? ""}` : "";
+
+  useEffect(() => {
+    return () => {
+      if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!d?.available) {
+      prevCardRef.current = null;
+      setChangedRows({ formation: false, wall: false });
+      return;
+    }
+    const scope = `${d.ticker}|${d.positions}`;
+    const prev = prevCardRef.current;
+    prevCardRef.current = { scope, formationKey, wallKey };
+
+    if (!motionEnabled || !prev || prev.scope !== scope) {
+      setChangedRows({ formation: false, wall: false });
+      return;
+    }
+
+    const formationChanged = prev.formationKey !== formationKey;
+    const wallChanged = prev.wallKey !== wallKey;
+    if (!formationChanged && !wallChanged) return;
+
+    if (flashTimerRef.current !== null) window.clearTimeout(flashTimerRef.current);
+    setChangedRows({ formation: formationChanged, wall: wallChanged });
+    flashTimerRef.current = window.setTimeout(() => {
+      setChangedRows({ formation: false, wall: false });
+      flashTimerRef.current = null;
+    }, 600);
+  }, [d, formationKey, wallKey, motionEnabled]);
 
   return (
     <section className="panel contour-card" aria-label="Contour structure annotation">
@@ -76,7 +123,12 @@ export default function ContourCard({
           {d && !d.available && <span className="ct-badge warn">unavailable</span>}
           {isFixture && <span className="ct-badge demo">demo / fixture</span>}
         </span>
-        <span className="r">
+        <span className="r ct-head-actions">
+          <span
+            className={`ct-sync-dot${isRefreshing ? " is-syncing" : ""}`}
+            aria-label={isRefreshing ? "Refreshing annotation" : "Annotation synced"}
+            title={isRefreshing ? "Refreshing annotation in background..." : "Annotation synced"}
+          />
           <button
             type="button"
             className="ct-toggle"
@@ -137,7 +189,7 @@ export default function ContourCard({
               </div>
 
               <div className="ct-grid">
-                <div className="ct-row">
+                <div className={`ct-row${changedRows.formation ? " ct-row-changed" : ""}`}>
                   <span className="ct-label">formation</span>
                   <span
                     className="ct-value ct-formation-wrap"
@@ -170,7 +222,7 @@ export default function ContourCard({
                   </span>
                 </div>
 
-                <div className="ct-row">
+                <div className={`ct-row${changedRows.wall ? " ct-row-changed" : ""}`}>
                   <span className="ct-label">dominant_wall</span>
                   <span className="ct-value ct-wall-val">
                     {wall

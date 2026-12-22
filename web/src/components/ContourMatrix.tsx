@@ -9,7 +9,7 @@ import type {
 } from "../api/types";
 import { strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
-import { useAsync } from "../lib/hooks";
+import { useAsync, useContourMotion, usePrefersReducedMotion } from "../lib/hooks";
 import "./ContourMatrix.css";
 
 type ScaleMode = "magma" | "diverging";
@@ -112,6 +112,15 @@ function dteLabel(expiry: string, sessionDate: string | undefined): string {
   return days <= 0 ? "0DTE" : `+${days}d`;
 }
 
+const CELL_INTERP_COMPACT_THRESHOLD = 320;
+const CELL_INTERP_OFF_THRESHOLD = 600;
+const PULSE_DURATION_MS = 550;
+const PULSE_ABS_FLOOR_USD = 10_000;
+const PULSE_REL_CHANGE_MIN = 0.12;
+const PULSE_MAX_ABS_SHARE = 0.04;
+
+type PulseKind = "up" | "dn";
+
 export default function ContourMatrix({
   ticker,
   positions,
@@ -131,6 +140,16 @@ export default function ContourMatrix({
 }) {
   const [scale, setScaleState] = useState<ScaleMode>(readScale);
   const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
+  const [motionPref, setMotionPref] = useContourMotion();
+  const prefersReducedMotion = usePrefersReducedMotion();
+  const motionEnabled = motionPref && !prefersReducedMotion;
+  const [pulsingCells, setPulsingCells] = useState<Record<string, PulseKind>>({});
+  const prevFrameRef = useRef<{
+    scope: string;
+    generatedAt: string | null;
+    values: Map<string, number>;
+  } | null>(null);
+  const pulseTimerRef = useRef<number | null>(null);
   const setScale = (m: ScaleMode) => {
     setScaleState(m);
     try {
@@ -265,6 +284,70 @@ export default function ContourMatrix({
   }, [ticker, positions, rangePct, baseline, zeroDteExpiry]);
 
   useEffect(() => {
+    return () => {
+      if (pulseTimerRef.current !== null) window.clearTimeout(pulseTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!d?.available || !strikes.length || !expirations.length) {
+      prevFrameRef.current = null;
+      setPulsingCells({});
+      return;
+    }
+    const scope = `${d.ticker}|${d.positions}|${d.range_pct}`;
+    const nextValues = new Map<string, number>();
+    for (let i = 0; i < strikes.length; i++) {
+      const k = strikes[i];
+      const row = cells[i];
+      if (!row) continue;
+      for (let j = 0; j < expirations.length; j++) {
+        const v = row[j];
+        if (v !== null && Number.isFinite(v)) nextValues.set(`${k}|${expirations[j]}`, v);
+      }
+    }
+    const prev = prevFrameRef.current;
+    const gen = d.generated_at ?? null;
+    prevFrameRef.current = { scope, generatedAt: gen, values: nextValues };
+
+    if (!motionEnabled || !prev || prev.scope !== scope) {
+      setPulsingCells({});
+      return;
+    }
+    if (gen !== null && prev.generatedAt === gen) return;
+
+    const absThreshold = Math.max(PULSE_ABS_FLOOR_USD, stats.maxAbs * PULSE_MAX_ABS_SHARE);
+    const relFloor = Math.max(PULSE_ABS_FLOOR_USD, stats.maxAbs * 0.02);
+    const nextPulse: Record<string, PulseKind> = {};
+
+    for (const [cellKey, curVal] of nextValues) {
+      const prevVal = prev.values.get(cellKey);
+      if (prevVal === undefined) continue;
+      const diff = Math.abs(curVal - prevVal);
+      if (diff < absThreshold) continue;
+      const flipped = prevVal * curVal < 0 && Math.max(Math.abs(prevVal), Math.abs(curVal)) >= absThreshold;
+      const rel = diff / Math.max(Math.abs(prevVal), relFloor);
+      if (flipped || rel >= PULSE_REL_CHANGE_MIN) {
+        nextPulse[cellKey] = Math.abs(curVal) >= Math.abs(prevVal) ? "up" : "dn";
+      }
+    }
+
+    if (pulseTimerRef.current !== null) {
+      window.clearTimeout(pulseTimerRef.current);
+      pulseTimerRef.current = null;
+    }
+    if (Object.keys(nextPulse).length > 0) {
+      setPulsingCells(nextPulse);
+      pulseTimerRef.current = window.setTimeout(() => {
+        setPulsingCells({});
+        pulseTimerRef.current = null;
+      }, PULSE_DURATION_MS);
+    } else {
+      setPulsingCells({});
+    }
+  }, [d, strikes, expirations, cells, stats.maxAbs, motionEnabled]);
+
+  useEffect(() => {
     const box = boxRef.current;
     if (!box || !d?.available || !strikes.length) return;
     const key = `${d.ticker}|${d.range_pct}|${d.positions}`;
@@ -384,8 +467,14 @@ export default function ContourMatrix({
     return null;
   };
 
+  const visibleCellCount = strikes.length * expirations.length;
+  const cellInterpOn = motionEnabled && visibleCellCount <= CELL_INTERP_OFF_THRESHOLD;
+  const cellInterpCompact = cellInterpOn && visibleCellCount > CELL_INTERP_COMPACT_THRESHOLD;
+  const isRefreshing = Boolean(res.loading || (zeroDteExpiry && evoRes.loading));
+  const wrapCls = `cm-wrap${cellInterpOn ? " cm-motion" : ""}${cellInterpCompact ? " cm-motion-compact" : ""}`;
+
   return (
-    <div className="cm-wrap">
+    <div className={wrapCls}>
       <div className="cm-status">
         <div className="seg" role="group" aria-label="Matrix color scale">
           <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
@@ -403,6 +492,27 @@ export default function ContourMatrix({
             </button>
           ))}
         </div>
+
+        <button
+          type="button"
+          className="cm-motion-btn"
+          aria-pressed={motionEnabled}
+          disabled={prefersReducedMotion}
+          onClick={() => setMotionPref(!motionPref)}
+          title={
+            prefersReducedMotion
+              ? "Disabled automatically because system prefers-reduced-motion is enabled."
+              : "Toggle subtle refresh color transitions and large-delta cell pulses."
+          }
+        >
+          Motion: {prefersReducedMotion ? "OS Off" : motionPref ? "On" : "Off"}
+        </button>
+
+        <span
+          className={`cm-sync-dot${isRefreshing ? " is-syncing" : ""}`}
+          aria-label={isRefreshing ? "Refreshing matrix" : "Matrix synced"}
+          title={isRefreshing ? "Refreshing live snapshot in background..." : "Live snapshot synced"}
+        />
 
         {!zeroDteExpiry ? (
           <span className="cm-badge muted" title="No 0DTE column in the current matrix window.">
@@ -506,6 +616,7 @@ export default function ContourMatrix({
       </div>
 
       <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 74) }} onMouseLeave={() => setHover(null)}>
+        <div className={`cm-refresh-line${isRefreshing ? " is-syncing" : ""}`} aria-hidden="true" />
         <table>
           <thead>
             <tr>
@@ -565,13 +676,15 @@ export default function ContourMatrix({
                   const isMaxAbs = stats.maxAbs > 0 && Math.abs(v) === stats.maxAbs;
                   const isMaxPos = stats.maxPos !== null && v === stats.maxPos;
                   const isCellFb = cellVolFallback.length > 0 ? Boolean(cellVolFallback[i]?.[j]) : isVolFallback;
+                  const pulse = motionEnabled ? pulsingCells[`${k}|${exp}`] : undefined;
+                  const pulseCls = pulse === "up" ? "cm-pulse-up" : pulse === "dn" ? "cm-pulse-dn" : "";
                   const paint = cellPaint(v);
-                  const cls = `${isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : ""} ${isCellFb ? "cm-vol-fb" : ""} ${selCls}`.trim();
+                  const cls = `${isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : ""} ${isCellFb ? "cm-vol-fb" : ""} ${pulseCls} ${selCls}`.trim();
                   return (
                     <td
                       key={exp}
                       className={cls}
-                      style={{ background: paint.bg, color: paint.fg }}
+                      style={{ backgroundColor: paint.bg, color: paint.fg }}
                       onMouseMove={(e) => onMove(e, k, exp, v, isMaxPos, isMaxAbs, isZero && evoActive && er?.status !== "gone" ? er : undefined, isCellFb)}
                     >
                       {pill ? (
@@ -598,7 +711,7 @@ export default function ContourMatrix({
                   return (
                     <td
                       className={`net${rowAllFb ? " cm-vol-fb" : ""}`}
-                      style={{ background: paint.bg, color: paint.fg }}
+                      style={{ backgroundColor: paint.bg, color: paint.fg }}
                       title={rowAllFb ? "All visible contracts at this strike have OI=0 and use today's volume fallback." : undefined}
                     >
                       {compactGex(rt)}

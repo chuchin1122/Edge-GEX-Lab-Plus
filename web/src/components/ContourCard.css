@@ -16,6 +16,36 @@
   flex-wrap: wrap;
 }
 
+.ct-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ct-sync-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green, #78d202);
+  opacity: 0.25;
+  flex: none;
+}
+
+.ct-sync-dot.is-syncing {
+  opacity: 0.9;
+  animation: ct-sync-breathe 1.3s ease-in-out infinite;
+}
+
+@keyframes ct-sync-breathe {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.95;
+  }
+}
+
 .ct-toggle {
   background: none;
   border: 1px solid var(--line-2);
@@ -100,9 +130,31 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
+  min-height: 28px;
+  box-sizing: border-box;
   padding: 6px 8px;
   background: var(--surface-2);
   border-radius: var(--r-s);
+}
+
+.ct-row.ct-row-changed {
+  animation: ct-row-fade 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes ct-row-fade {
+  0% {
+    background-color: rgba(120, 210, 2, 0.14);
+  }
+  100% {
+    background-color: var(--surface-2);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ct-row.ct-row-changed,
+  .ct-sync-dot.is-syncing {
+    animation: none;
+  }
 }
 
 .ct-label {
