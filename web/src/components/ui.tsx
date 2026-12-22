@@ -50,7 +50,7 @@ export function Lead({ text, loading }: { text: string | null | undefined; loadi
     const parts = t.split(NUM);
     let first = true;
     body = (
-      <p className={`lead ${t.length > 170 ? "long" : ""}`} aria-live="polite">
+      <p className={`lead ${t.length > 170 ? "long" : ""}`} title={t} aria-live="polite">
         {parts.map((p, i) => {
           if (i % 2 === 1) {
             const hi = first;

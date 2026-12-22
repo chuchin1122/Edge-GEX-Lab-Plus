@@ -26,3 +26,7 @@ web/dist/
 
 # export marker (local only)
 .public-export
+
+# local preview / live sync scripts
+preview-demo-8241.bat
+update-live.bat

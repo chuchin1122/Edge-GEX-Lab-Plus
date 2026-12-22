@@ -5,8 +5,43 @@ import { gex, strike } from "../lib/format";
 import { useAsync } from "../lib/hooks";
 import "./ContourCard.css";
 
+const FORMATION_DEFS: readonly { key: string; label: string; desc: string }[] = [
+  {
+    key: "speed_bump",
+    label: "speed_bump",
+    desc: "A run of material positive GEX strikes near or on one side of spot that tends to dampen fast directional moves.",
+  },
+  {
+    key: "cliff",
+    label: "cliff",
+    desc: "Strong positive GEX overhead with little matching positive support below; moves past the edge can accelerate.",
+  },
+  {
+    key: "range_bound",
+    label: "range_bound",
+    desc: "Strong strikes both above and below spot with a quiet band between them, framing a contained range.",
+  },
+  {
+    key: "springboard",
+    label: "springboard",
+    desc: "Strong positive GEX below spot with little material positive GEX above, leaving thinner exposure overhead.",
+  },
+  {
+    key: "unstructured",
+    label: "unstructured",
+    desc: "Strikes are present near spot, but exposure is dispersed without matching a clear structural pattern.",
+  },
+];
+
+function positionNote(pos: string | null | undefined): string | null {
+  if (pos === "above") return "Position above: the dominant/key structure sits above spot.";
+  if (pos === "below") return "Position below: the dominant/key structure sits below spot.";
+  if (pos === "contains_spot") return "Position contains_spot: the structure spans the current spot price.";
+  return null;
+}
+
 // Read-only structural annotation card for the Board view sidebar.
-// Collapsed by default. Shows only formation, dominant wall, and distinct
+// Expanded by default. Shows only formation, dominant wall, and distinct
 // cache/freshness/fixture status badges. No structural_score, no trade advice.
 export default function ContourCard({
   ticker,
@@ -17,7 +52,7 @@ export default function ContourCard({
   positions: HeatPositions;
   refreshKey: string | null;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(true);
   const res = useAsync<ContourView>(
     () => api.contour(ticker, positions),
     [ticker, positions, refreshKey],
@@ -27,6 +62,7 @@ export default function ContourCard({
   const isFixture = Boolean(d?.aggregation?.warnings?.includes("Synthetic fixture"));
   const wall = d?.key_levels?.dominant_wall ?? null;
   const unit = d?.unit ?? "usd_per_1pct_move";
+  const posText = positionNote(d?.formation_position);
 
   return (
     <section className="panel contour-card" aria-label="Contour structure annotation">
@@ -75,9 +111,34 @@ export default function ContourCard({
               <div className="ct-grid">
                 <div className="ct-row">
                   <span className="ct-label">formation</span>
-                  <span className="ct-value">
-                    {d.formation ?? "n/a"}
-                    {d.formation_position ? ` (${d.formation_position})` : ""}
+                  <span
+                    className="ct-value ct-formation-wrap"
+                    tabIndex={0}
+                    aria-describedby="ct-formation-tip"
+                  >
+                    <span className="ct-formation-trigger">
+                      {d.formation ?? "n/a"}
+                      {d.formation_position ? ` (${d.formation_position})` : ""}
+                      <span className="ct-info-dot" aria-hidden="true">?</span>
+                    </span>
+                    <div id="ct-formation-tip" role="tooltip" className="ct-tip">
+                      <div className="ct-tip-current">
+                        Current: <b>{d.formation ?? "n/a"}</b>
+                        {d.formation_position ? ` (${d.formation_position})` : ""}
+                      </div>
+                      {posText && <div className="ct-tip-pos">{posText}</div>}
+                      <div className="ct-tip-head">Formation definitions (5 types)</div>
+                      <ul className="ct-tip-list">
+                        {FORMATION_DEFS.map((f) => (
+                          <li key={f.key} className={f.key === d.formation ? "active" : undefined}>
+                            <b>{f.label}</b>: {f.desc}
+                          </li>
+                        ))}
+                      </ul>
+                      <div className="ct-tip-note">
+                        Describes exposure geometry only; does not predict price direction.
+                      </div>
+                    </div>
                   </span>
                 </div>
 
