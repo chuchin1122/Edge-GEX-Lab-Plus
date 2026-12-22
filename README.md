@@ -4,6 +4,8 @@
 > - **Strike × Expiry Magma 矩阵**：Board 面板新增 `Classic / Matrix` 切换（持久化至 `localStorage`），采用 `Magma` 单调色阶、紧凑数值与极值高亮。
 > - **同日盘中演化追踪**：新增 `/api/contour/evolution`，基于真实 live `.npz` 快照展示 `Δnet_gex` 与行级稀疏 `Δ%` 胶囊（demo / 单帧自动降级）。
 > - **当前数据边界**：本地链缓存限于短期（0–7 DTE），暂不包含 VEX / Vanna。
+> - **新用户安装**：运行 `pip install -r requirements.txt`（或 `install.bat`）即可一并安装 pinned `nightwatch-contour` 依赖。
+> - **离线 / 弱网兜底（wheelhouse）**：在有网环境导出 `pip wheel --no-deps -w wheelhouse "nightwatch-contour @ git+https://github.com/Nightwatch-GEX/nightwatch-contour.git@5333a4d454e18fe5a8de7f03e6732bb79950a45f"`，实盘机执行 `pip install --no-index --find-links wheelhouse nightwatch-contour` 即可离线安装（可配合 `pip install --find-links wheelhouse -r requirements.txt`）。
 
 ---
 

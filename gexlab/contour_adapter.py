@@ -38,8 +38,8 @@ def _load_contour():
     except ImportError as exc:
         raise ImportError(
             "nightwatch-contour is not installed in this Python environment. "
-            "Install it from the sibling repo with `pip install -e ../nightwatch-contour` "
-            "or add `../nightwatch-contour/src` to PYTHONPATH."
+            "Run `pip install -r requirements.txt` (or `install.bat`) to install it "
+            "from the pinned GitHub dependency."
         ) from exc
     return analyze_heatmap, assess_structure
 

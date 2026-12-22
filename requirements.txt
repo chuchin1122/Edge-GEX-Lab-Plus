@@ -8,3 +8,4 @@ python-dotenv>=1.2.4
 pytest>=9.1.1
 certifi>=2026.10.19  # patched CA trust bundle
 schwabdev>=4.0.0  # optional Schwab source (sign-in and option chains); unused until Schwab keys are set
+nightwatch-contour @ git+https://github.com/Nightwatch-GEX/nightwatch-contour.git@5333a4d454e18fe5a8de7f03e6732bb79950a45f  # offline GEX structure annotation

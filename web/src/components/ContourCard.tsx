@@ -30,20 +30,22 @@ export default function ContourCard({
 
   return (
     <section className="panel contour-card" aria-label="Contour structure annotation">
-      <div className="panel-head contour-head">
+      <div className="panel-h contour-head">
         <span className="contour-title">
-          Contour structure
+          CONTOUR STRUCTURE
           {d && !d.available && <span className="ct-badge warn">unavailable</span>}
           {isFixture && <span className="ct-badge demo">demo / fixture</span>}
         </span>
-        <button
-          type="button"
-          className="ct-toggle"
-          aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
-        >
-          {open ? "Hide" : "Show"}
-        </button>
+        <span className="r">
+          <button
+            type="button"
+            className="ct-toggle"
+            aria-expanded={open}
+            onClick={() => setOpen((v) => !v)}
+          >
+            {open ? "Hide" : "Show"}
+          </button>
+        </span>
       </div>
 
       {open && (

@@ -44,6 +44,8 @@
 
 .ct-badge {
   font: 600 10px/1.2 var(--mono);
+  letter-spacing: 0.04em;
+  text-transform: none;
   color: var(--muted);
   border: 1px solid var(--line-2);
   border-radius: var(--r-s);
