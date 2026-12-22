@@ -112,6 +112,10 @@ function dteLabel(expiry: string, sessionDate: string | undefined): string {
   return days <= 0 ? "0DTE" : `+${days}d`;
 }
 
+function shortDate(iso: string): string {
+  return iso.length >= 10 ? iso.slice(5, 10).replace("-", "/") : iso;
+}
+
 const CELL_INTERP_COMPACT_THRESHOLD = 320;
 const CELL_INTERP_OFF_THRESHOLD = 600;
 const PULSE_DURATION_MS = 550;
@@ -140,6 +144,7 @@ export default function ContourMatrix({
 }) {
   const [scale, setScaleState] = useState<ScaleMode>(readScale);
   const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
+  const [helpOpen, setHelpOpen] = useState(false);
   const prefersReducedMotion = usePrefersReducedMotion();
   const motionEnabled = !prefersReducedMotion;
   const [pulsingCells, setPulsingCells] = useState<Record<string, PulseKind>>({});
@@ -229,15 +234,6 @@ export default function ContourMatrix({
     [expirations, selectedSet],
   );
   const isSubsetSelection = matchedSelected.length > 0 && matchedSelected.length < expirations.length;
-  const selectedScopeLabel = useMemo(() => {
-    if (!matchedSelected.length) return "";
-    if (matchedSelected.length === 1) {
-      const exp = matchedSelected[0];
-      const dte = dteLabel(exp, d?.session_date_et);
-      return `${exp.slice(5).replace("-", "/")}${dte ? ` ${dte}` : ""}`;
-    }
-    return `${matchedSelected.length} expiries`;
-  }, [matchedSelected, d?.session_date_et]);
 
   const stats = useMemo(() => {
     let minVal = Infinity;
@@ -471,135 +467,190 @@ export default function ContourMatrix({
   const cellInterpCompact = cellInterpOn && visibleCellCount > CELL_INTERP_COMPACT_THRESHOLD;
   const isRefreshing = Boolean(res.loading || (zeroDteExpiry && evoRes.loading));
   const wrapCls = `cm-wrap${cellInterpOn ? " cm-motion" : ""}${cellInterpCompact ? " cm-motion-compact" : ""}`;
+  const scaleHelpText =
+    scale === "magma"
+      ? `Magma maps visible cell net_gex monotonically across [min, max] (deep purple = min, bright yellow = max${
+          zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""
+        }). Net column uses its own [min, max]. Color = relative extremes; sign = number; do not compare colors across tickers or timestamps.`
+      : `Diverging scale centers at $0 using visible max |cell| = ${compactGex(stats.maxAbs)}. Net column uses max |row| = ${compactGex(maxRowAbs)}. Do not compare colors across tickers or timestamps.`;
+  const shortWindowText =
+    win?.min_expiry && win?.max_expiry
+      ? `${win.min_expiry === win.max_expiry ? shortDate(win.min_expiry) : `${shortDate(win.min_expiry)}–${shortDate(win.max_expiry)}`} · ${win.expiry_count}d`
+      : null;
+  const fullWindowTitle =
+    win?.min_expiry && win?.max_expiry
+      ? `Matrix window: ${win.min_expiry} to ${win.max_expiry} (${win.min_dte === 0 ? "0DTE" : `+${win.min_dte}d`} to +${win.max_dte}d, ${win.expiry_count} expiries). Always shows full cached window.`
+      : "";
+  const evoBaselineLabel = evo?.baseline_mode === "first" ? "Open" : (evo?.baseline_mode ?? baseline);
+  const evoIsSessionMismatch = evoSessionMismatch || evo?.reason === "session_date_mismatch";
 
   return (
     <div className={wrapCls}>
       <div className="cm-status">
-        <div className="seg" role="group" aria-label="Matrix color scale">
-          <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
-            Magma
-          </button>
-          <button type="button" aria-pressed={scale === "diverging"} onClick={() => setScale("diverging")}>
-            Diverging
-          </button>
-        </div>
-
-        <div className="seg" role="group" aria-label="Evolution baseline">
-          {BASELINE_OPTIONS.map((b) => (
-            <button key={b} type="button" aria-pressed={baseline === b} onClick={() => setBaseline(b)}>
-              {b === "first" ? "Open" : b}
+        <div className="cm-status-left">
+          <div className="seg" role="group" aria-label="Matrix color scale">
+            <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
+              Magma
             </button>
-          ))}
+            <button type="button" aria-pressed={scale === "diverging"} onClick={() => setScale("diverging")}>
+              Diverging
+            </button>
+          </div>
+
+          <div className="seg" role="group" aria-label="Evolution baseline">
+            {BASELINE_OPTIONS.map((b) => (
+              <button key={b} type="button" aria-pressed={baseline === b} onClick={() => setBaseline(b)}>
+                {b === "first" ? "Open" : b}
+              </button>
+            ))}
+          </div>
+
+          <span
+            className={`cm-sync-dot${isRefreshing ? " is-syncing" : ""}`}
+            aria-label={isRefreshing ? "Refreshing matrix" : "Matrix synced"}
+            title={isRefreshing ? "Refreshing live snapshot in background..." : "Live snapshot synced"}
+          />
         </div>
 
-        <span
-          className={`cm-sync-dot${isRefreshing ? " is-syncing" : ""}`}
-          aria-label={isRefreshing ? "Refreshing matrix" : "Matrix synced"}
-          title={isRefreshing ? "Refreshing live snapshot in background..." : "Live snapshot synced"}
-        />
+        <div className="cm-status-right">
+          {!zeroDteExpiry ? (
+            <span className="cm-badge muted" title="No 0DTE column in the current matrix window.">
+              No 0DTE
+            </span>
+          ) : evoActive && evo ? (
+            <span
+              className="cm-badge ok"
+              title={`0DTE (${zeroDteExpiry}) self time-series delta vs ${evo.baseline_mode} (${evo.elapsed_min}m ago)`}
+            >
+              0DTE Δ{evoBaselineLabel} ({evo.elapsed_min}m)
+            </span>
+          ) : evoIsSessionMismatch ? (
+            <span
+              className="cm-badge warn"
+              title={
+                evoSessionMismatch
+                  ? `Evolution snapshot session (${evoMatched?.session_date ?? "unknown"}) does not match matrix session (${d.session_date_et ?? "unknown"}).`
+                  : (evo?.message ?? "Evolution session date mismatch.")
+              }
+            >
+              0DTE session mismatch
+            </span>
+          ) : evo ? (
+            <span className="cm-badge muted" title={`0DTE Δ% unavailable (${evo.reason ?? "off"}): ${evo.message ?? ""}`}>
+              0DTE Δ off
+            </span>
+          ) : null}
 
-        {!zeroDteExpiry ? (
-          <span className="cm-badge muted" title="No 0DTE column in the current matrix window.">
-            0DTE Δ% unavailable (no 0DTE)
-          </span>
-        ) : evoActive && evo ? (
-          <span className="cm-badge ok" title={`0DTE (${zeroDteExpiry}) self time-series delta vs ${evo.baseline_mode}`}>
-            0DTE Δ% vs {evo.baseline_mode} ({evo.elapsed_min}m ago)
-          </span>
-        ) : evoSessionMismatch ? (
-          <span
-            className="cm-badge muted"
-            title={`Evolution snapshot session (${evoMatched?.session_date ?? "unknown"}) does not match matrix session (${d.session_date_et ?? "unknown"}).`}
-          >
-            0DTE Δ% unavailable (session_date_mismatch)
-          </span>
-        ) : evo ? (
-          <span className="cm-badge muted" title={evo.message ?? ""}>
-            0DTE Δ% unavailable ({evo.reason ?? "off"})
-          </span>
-        ) : null}
-
-        <span className={`cm-badge ${d.stale ? "warn" : "ok"}`}>
-          {d.stale ? "Cache expired (stale)" : "Cache ok (not stale)"}
-        </span>
-        <span className={`cm-badge ${d.freshness === "stale" ? "warn" : d.freshness === "fresh" ? "ok" : ""}`}>
-          {d.freshness === "stale" ? "Snapshot stale (freshness: stale)" : `Snapshot freshness: ${d.freshness ?? "unknown"}`}
-        </span>
-        {isVolFallback && (
-          <span
-            className="cm-badge warn"
-            title="Source reported zero overnight open interest (OI=0). Displayed exposure is estimated from today's trading volume only, not real overnight OI."
-          >
-            OI=0 · Vol fallback
-          </span>
-        )}
-        {isOiZeroSource && (
-          <span
-            className="cm-badge muted"
-            title="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
-          >
-            OI=0 (source)
-          </span>
-        )}
-        {!isVolFallback && hasAnyCellFallback && (
-          <span
-            className="cm-badge warn"
-            title={`${fallbackCellCount > 0 ? fallbackCellCount : "Some"} matrix cell(s) have OI=0 and use today's trading volume fallback instead of overnight OI.`}
-          >
-            {fallbackCellCount > 0 ? `${fallbackCellCount} ` : ""}OI=0 · Vol fallback cell{fallbackCellCount === 1 ? "" : "s"}
-          </span>
-        )}
-        {isFixture && <span className="cm-badge demo">Demo / Synthetic fixture</span>}
-        {win?.min_expiry && win?.max_expiry && (
-          <span className="cm-meta" title="Matrix always shows the full cached multi-expiry window; top EXPIRY selector does not filter out columns here.">
-            Matrix window: {win.min_expiry} to {win.max_expiry} ({win.min_dte === 0 ? "0DTE" : `+${win.min_dte}d`} to +{win.max_dte}d, {win.expiry_count} expiries)
-          </span>
-        )}
-        {isSubsetSelection && (
-          <span
-            className="cm-badge scope"
-            title="Top EXPIRY controls the Map/Levels/Classic wall scope. Matrix keeps all columns visible for side-by-side comparison and highlights the selected expiry column."
-          >
-            Top EXPIRY: {selectedScopeLabel} (highlight only)
-          </span>
-        )}
-        {win && win.clipped_strikes > 0 && (
-          <span className="cm-meta">{win.clipped_strikes} strikes outside +-{d.range_pct}% hidden</span>
-        )}
-        {spotOutOfRange && <span className="cm-meta cm-warn">Spot {spotText} is outside visible range</span>}
+          {d.stale && (
+            <span className="cm-badge warn" title="Cache expired (stale)">
+              Cache stale
+            </span>
+          )}
+          {d.freshness && d.freshness !== "fresh" && (
+            <span
+              className={`cm-badge ${d.freshness === "stale" ? "warn" : "muted"}`}
+              title={
+                d.freshness === "stale"
+                  ? "Snapshot stale (freshness: stale)"
+                  : `Snapshot freshness: ${d.freshness}`
+              }
+            >
+              {d.freshness === "stale" ? "Snapshot stale" : `Freshness: ${d.freshness}`}
+            </span>
+          )}
+          {isVolFallback && (
+            <span
+              className="cm-badge warn"
+              title="Source reported zero overnight open interest (OI=0). Displayed exposure is estimated from today's trading volume only, not real overnight OI."
+            >
+              OI=0 · Vol fb
+            </span>
+          )}
+          {isOiZeroSource && (
+            <span
+              className="cm-badge muted"
+              title="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
+            >
+              OI=0
+            </span>
+          )}
+          {!isVolFallback && hasAnyCellFallback && (
+            <span
+              className="cm-badge warn"
+              title={`${fallbackCellCount > 0 ? fallbackCellCount : "Some"} visible matrix cell(s) have OI=0 and use today's trading volume fallback instead of overnight OI.`}
+            >
+              {fallbackCellCount > 0 ? `${fallbackCellCount} ` : ""}Vol fb
+            </span>
+          )}
+          {isFixture && (
+            <span className="cm-badge demo" title="Demo / Synthetic fixture">
+              Demo
+            </span>
+          )}
+          {spotOutOfRange && (
+            <span className="cm-badge warn" title={`Spot ${spotText} is outside visible +-${d.range_pct}% range`}>
+              Spot out
+            </span>
+          )}
+        </div>
       </div>
 
       <div className="cm-scale-bar">
-        {scale === "magma" ? (
-          <>
-            <span className="cm-meta">min {compactGex(stats.minVal)}</span>
-            <div className="cm-ramp" style={{ background: MAGMA_GRADIENT }}>
-              {zeroMarkerPct !== null && (
-                <i className="cm-zero-tick" style={{ left: `${zeroMarkerPct.toFixed(2)}%` }} title="$0 position on current [min, max] ramp" />
-              )}
+        <div className="cm-scale-left">
+          {scale === "magma" ? (
+            <>
+              <span className="cm-meta">min {compactGex(stats.minVal)}</span>
+              <div className="cm-ramp" style={{ background: MAGMA_GRADIENT }}>
+                {zeroMarkerPct !== null && (
+                  <i className="cm-zero-tick" style={{ left: `${zeroMarkerPct.toFixed(2)}%` }} title="$0 position on current [min, max] ramp" />
+                )}
+              </div>
+              <span className="cm-meta">max {compactGex(stats.maxVal)}</span>
+            </>
+          ) : (
+            <>
+              <span className="cm-sw neg" />
+              <span className="cm-meta">neg</span>
+              <span className="cm-sw pos" />
+              <span className="cm-meta">pos</span>
+              <span className="cm-meta">±{compactGex(stats.maxAbs)}</span>
+            </>
+          )}
+        </div>
+
+        <div className="cm-scale-right">
+          {shortWindowText && (
+            <span className="cm-meta" title={fullWindowTitle}>
+              {shortWindowText}
+            </span>
+          )}
+          {win && win.clipped_strikes > 0 && (
+            <span className="cm-meta" title={`${win.clipped_strikes} strikes outside +-${d.range_pct}% hidden`}>
+              {win.clipped_strikes} hidden
+            </span>
+          )}
+          <span
+            className={`cm-help-wrap${helpOpen ? " is-open" : ""}`}
+            onMouseLeave={() => setHelpOpen(false)}
+          >
+            <button
+              type="button"
+              className="cm-help-btn"
+              aria-label="Color scale notes"
+              aria-expanded={helpOpen}
+              title={scaleHelpText}
+              onClick={() => setHelpOpen((v) => !v)}
+            >
+              ?
+            </button>
+            <div className="cm-help-pop" role="tooltip">
+              {scaleHelpText}
             </div>
-            <span className="cm-meta">max {compactGex(stats.maxVal)}</span>
-            <span className="cm-meta">
-              Magma maps visible cell net_gex monotonically across [min, max] (deep purple = min, bright yellow = max
-              {zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""}). Net column uses its own [min, max].
-              {" "}Color = relative extremes; sign = number; do not compare colors across tickers or timestamps.
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="cm-sw neg" />
-            <span className="cm-meta">negative</span>
-            <span className="cm-sw pos" />
-            <span className="cm-meta">positive</span>
-            <span className="cm-meta">
-              Diverging scale centers at $0 using visible max |cell| = {compactGex(stats.maxAbs)}. Net column uses max |row| = {compactGex(maxRowAbs)}.
-              {" "}Do not compare colors across tickers or timestamps.
-            </span>
-          </>
-        )}
+          </span>
+        </div>
       </div>
 
-      <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 74) }} onMouseLeave={() => setHover(null)}>
+      <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 62) }} onMouseLeave={() => setHover(null)}>
         <div className={`cm-refresh-line${isRefreshing ? " is-syncing" : ""}`} aria-hidden="true" />
         <table>
           <thead>

@@ -1,23 +1,93 @@
 .cm-wrap {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
 }
 
 .cm-status {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 6px 10px;
   font-size: 11px;
+}
+
+.cm-status-left,
+.cm-status-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
 }
 
 .cm-scale-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 6px 10px;
   font-size: 11px;
+}
+
+.cm-scale-left,
+.cm-scale-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.cm-help-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.cm-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--line-2, #2a2235);
+  background: transparent;
+  color: var(--muted);
+  font: 700 9.5px/1 var(--mono);
+  cursor: pointer;
+}
+
+.cm-help-btn:hover,
+.cm-help-btn:focus-visible {
+  color: var(--text, #e8e6ee);
+  border-color: rgba(138, 143, 152, 0.65);
+  outline: none;
+}
+
+.cm-help-pop {
+  display: none;
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  width: min(320px, calc(100vw - 32px));
+  padding: 8px 10px;
+  background: #0d0a14;
+  border: 1px solid var(--line-2, #2a2235);
+  border-radius: var(--r-s);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.55);
+  color: var(--text, #e8e6ee);
+  font: 400 11px/1.45 var(--sans, system-ui, sans-serif);
+  white-space: normal;
+  pointer-events: none;
+}
+
+.cm-help-wrap:hover .cm-help-pop,
+.cm-help-wrap:focus-within .cm-help-pop,
+.cm-help-wrap.is-open .cm-help-pop {
+  display: block;
 }
 
 .cm-ramp {
@@ -173,6 +243,36 @@
   position: relative;
   overflow: auto;
   border: 1px solid var(--line-2, #2a2235);
+  scrollbar-width: thin;
+  scrollbar-color: rgba(138, 143, 152, 0.35) transparent;
+}
+
+.cm-box::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.cm-box::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.cm-box::-webkit-scrollbar-track {
+  background: rgba(13, 10, 20, 0.45);
+}
+
+.cm-box::-webkit-scrollbar-thumb {
+  background: rgba(138, 143, 152, 0.35);
+  border-radius: 999px;
+}
+
+.cm-box::-webkit-scrollbar-thumb:hover {
+  background: rgba(168, 173, 184, 0.6);
+}
+
+.cm-box::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .cm-refresh-line {
