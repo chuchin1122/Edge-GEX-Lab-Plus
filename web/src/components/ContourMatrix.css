@@ -12,6 +12,32 @@
   font-size: 11px;
 }
 
+.cm-scale-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.cm-ramp {
+  position: relative;
+  width: 160px;
+  height: 10px;
+  border-radius: 2px;
+  border: 1px solid var(--line-2, #2a2235);
+}
+
+.cm-zero-tick {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  background: #fff;
+  transform: translateX(-1px);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.7);
+}
+
 .cm-badge {
   font: 600 10px/1.2 var(--mono);
   color: var(--muted);
@@ -117,6 +143,18 @@
   font-weight: 600;
 }
 
+.cm-box td.cm-ext-abs {
+  outline: 2px solid #ffffff;
+  outline-offset: -2px;
+  font-weight: 700;
+}
+
+.cm-box td.cm-ext-pos {
+  outline: 1.5px solid #2fe6ff;
+  outline-offset: -2px;
+  font-weight: 700;
+}
+
 .cm-box td.cm-missing {
   color: var(--muted-2, #5c5966);
   background: repeating-linear-gradient(
@@ -129,7 +167,7 @@
 }
 
 .cm-box tr.cm-spot td {
-  border-top: 1px dashed rgba(255, 255, 255, 0.7);
+  border-top: 1px dashed rgba(255, 255, 255, 0.75);
 }
 
 .cm-tip {
@@ -147,6 +185,11 @@
 
 .cm-tip-muted {
   color: var(--muted);
+}
+
+.cm-tip-tag {
+  color: #fcfdbf;
+  font-weight: 600;
 }
 
 .cm-legend {
@@ -177,6 +220,16 @@
 
 .cm-sw.neg {
   background: rgba(155, 75, 232, 0.75);
+}
+
+.cm-sw.ext-abs {
+  border: 2px solid #ffffff;
+  background: transparent;
+}
+
+.cm-sw.ext-pos {
+  border: 1.5px solid #2fe6ff;
+  background: transparent;
 }
 
 .cm-sw.miss {

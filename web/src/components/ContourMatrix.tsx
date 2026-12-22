@@ -1,24 +1,86 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ContourMatrixData, HeatPositions } from "../api/types";
-import { gex, strike as fmtStrike } from "../lib/format";
+import { strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync } from "../lib/hooks";
 import "./ContourMatrix.css";
+
+type ScaleMode = "magma" | "diverging";
 
 interface HoverState {
   strike: number;
   expiry: string;
   value: number | null;
+  isMaxPos: boolean;
+  isMaxAbs: boolean;
   x: number;
   y: number;
 }
 
-function matrixColor(v: number | null, max: number, alphaMax = 0.85): string {
-  if (v === null || !Number.isFinite(v) || max <= 0) return "transparent";
-  const t = Math.min(1, Math.abs(v) / max);
+const SCALE_KEY = "gexlab.contourScale";
+function readScale(): ScaleMode {
+  try {
+    return window.localStorage.getItem(SCALE_KEY) === "diverging" ? "diverging" : "magma";
+  } catch {
+    return "magma";
+  }
+}
+
+// Magma perceptual ramp: min = deep purple (#0b071e), mid = magenta/orange, max = bright yellow (#fcfdbf).
+const MAGMA_STOPS: readonly (readonly [number, number, number])[] = [
+  [11, 7, 30],     // 0.00 deep purple
+  [45, 17, 95],    // 0.17 dark indigo-purple
+  [114, 31, 129],  // 0.33 purple-magenta
+  [182, 54, 121],  // 0.50 magenta
+  [241, 96, 93],   // 0.67 coral-orange
+  [254, 159, 109], // 0.83 warm orange
+  [252, 253, 191], // 1.00 bright yellow
+];
+
+const MAGMA_GRADIENT = `linear-gradient(90deg, ${MAGMA_STOPS.map((c) => `rgb(${c[0]},${c[1]},${c[2]})`).join(", ")})`;
+
+function sampleMagma(tRaw: number): { bg: string; fg: string } {
+  const t = Math.max(0, Math.min(1, Number.isFinite(tRaw) ? tRaw : 0));
+  const scaled = t * (MAGMA_STOPS.length - 1);
+  const idx = Math.min(MAGMA_STOPS.length - 2, Math.floor(scaled));
+  const frac = scaled - idx;
+  const a = MAGMA_STOPS[idx];
+  const b = MAGMA_STOPS[idx + 1];
+  const r = Math.round(a[0] + (b[0] - a[0]) * frac);
+  const g = Math.round(a[1] + (b[1] - a[1]) * frac);
+  const bl = Math.round(a[2] + (b[2] - a[2]) * frac);
+  // Relative luminance for readable contrast on orange/yellow high stops.
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * bl) / 255;
+  return { bg: `rgb(${r},${g},${bl})`, fg: lum > 0.55 ? "#120c1c" : "#f3f0f8" };
+}
+
+function sampleDiverging(v: number, maxAbs: number, alphaMax = 0.85): { bg: string; fg: string } {
+  if (!Number.isFinite(v) || maxAbs <= 0) return { bg: "transparent", fg: "#e8e6ee" };
+  const t = Math.min(1, Math.abs(v) / maxAbs);
   const a = alphaMax * Math.pow(t, 0.7);
-  return v >= 0 ? `rgba(120,210,2,${a.toFixed(3)})` : `rgba(155,75,232,${a.toFixed(3)})`;
+  const bg = v >= 0 ? `rgba(120,210,2,${a.toFixed(3)})` : `rgba(155,75,232,${a.toFixed(3)})`;
+  return { bg, fg: v >= 0 && a > 0.62 ? "#0d1202" : "#f0edf6" };
+}
+
+function compactGex(v: number): string {
+  if (!Number.isFinite(v)) return "n/a";
+  const abs = Math.abs(v);
+  if (abs < 0.5) return "$0";
+  const sign = v < 0 ? "-" : "+";
+  if (abs >= 1e9) {
+    const val = abs / 1e9;
+    return `${sign}$${val >= 100 ? val.toFixed(0) : val >= 10 ? val.toFixed(1) : val.toFixed(2)}B`;
+  }
+  if (abs >= 1e6) {
+    const val = abs / 1e6;
+    return `${sign}$${val >= 100 ? val.toFixed(0) : val.toFixed(1)}M`;
+  }
+  if (abs >= 1e3) {
+    const val = abs / 1e3;
+    return `${sign}$${val >= 100 ? val.toFixed(0) : val.toFixed(1).replace(/\.0$/, "")}K`;
+  }
+  return `${sign}$${Math.round(abs)}`;
 }
 
 function dteLabel(expiry: string, sessionDate: string | undefined): string {
@@ -43,6 +105,16 @@ export default function ContourMatrix({
   height: number;
   refreshKey: string | null;
 }) {
+  const [scale, setScaleState] = useState<ScaleMode>(readScale);
+  const setScale = (m: ScaleMode) => {
+    setScaleState(m);
+    try {
+      window.localStorage.setItem(SCALE_KEY, m);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const res = useAsync<ContourMatrixData>(
     () => api.contourMatrix(ticker, positions, rangePct),
     [ticker, positions, rangePct, refreshKey],
@@ -68,6 +140,45 @@ export default function ContourMatrix({
   const spotIdx = spot !== undefined ? strikes.findIndex((k) => k <= spot) : -1;
   const spotOutOfRange =
     spot !== undefined && strikes.length > 0 && (spot > strikes[0] || spot < strikes[strikes.length - 1]);
+
+  const stats = useMemo(() => {
+    let minVal = Infinity;
+    let maxVal = -Infinity;
+    let maxPos = -Infinity;
+    let maxAbs = 0;
+    let hasValue = false;
+    let rowMin = Infinity;
+    let rowMax = -Infinity;
+    let hasRow = false;
+
+    for (const row of cells) {
+      for (const v of row) {
+        if (v === null || !Number.isFinite(v)) continue;
+        hasValue = true;
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+        if (v > 0 && v > maxPos) maxPos = v;
+        if (Math.abs(v) > maxAbs) maxAbs = Math.abs(v);
+      }
+    }
+    for (const rv of rowTotals) {
+      if (rv === null || !Number.isFinite(rv)) continue;
+      hasRow = true;
+      if (rv < rowMin) rowMin = rv;
+      if (rv > rowMax) rowMax = rv;
+    }
+
+    return {
+      hasValue,
+      minVal: hasValue ? minVal : 0,
+      maxVal: hasValue ? maxVal : 0,
+      maxPos: maxPos > 0 ? maxPos : null,
+      maxAbs,
+      hasRow,
+      rowMin: hasRow ? rowMin : 0,
+      rowMax: hasRow ? rowMax : 0,
+    };
+  }, [cells, rowTotals]);
 
   useEffect(() => {
     const box = boxRef.current;
@@ -99,14 +210,48 @@ export default function ContourMatrix({
     return <div className="cm-empty" style={{ height }}>No valid contracts inside +-{rangePct}% of spot.</div>;
   }
 
-  const maxCell = d.max_abs_cell ?? 0;
-  const maxRow = d.max_abs_row_total ?? 0;
+  const maxRowAbs = d.max_abs_row_total ?? 0;
   const win = d.coverage_window;
   const isFixture = Boolean(d.aggregation?.warnings?.includes("Synthetic fixture"));
   const unit = d.unit ?? "usd_per_1pct_move";
-  const spotText = spot !== undefined ? (fut ? futPx(toFut(spot, fut)) : spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : "n/a";
+  const spotText =
+    spot !== undefined
+      ? fut
+        ? futPx(toFut(spot, fut))
+        : spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+      : "n/a";
 
-  const onMove = (e: React.MouseEvent<HTMLTableCellElement>, strike: number, expiry: string, value: number | null) => {
+  const cellPaint = (v: number): { bg: string; fg: string } => {
+    if (scale === "magma") {
+      const span = stats.maxVal - stats.minVal;
+      const t = span > 0 ? (v - stats.minVal) / span : 0.5;
+      return sampleMagma(t);
+    }
+    return sampleDiverging(v, stats.maxAbs, 0.85);
+  };
+
+  const rowPaint = (v: number): { bg: string; fg: string } => {
+    if (scale === "magma") {
+      const span = stats.rowMax - stats.rowMin;
+      const t = span > 0 ? (v - stats.rowMin) / span : 0.5;
+      return sampleMagma(t);
+    }
+    return sampleDiverging(v, maxRowAbs, 0.85);
+  };
+
+  const zeroMarkerPct =
+    scale === "magma" && stats.hasValue && stats.maxVal > stats.minVal && stats.minVal < 0 && stats.maxVal > 0
+      ? ((0 - stats.minVal) / (stats.maxVal - stats.minVal)) * 100
+      : null;
+
+  const onMove = (
+    e: React.MouseEvent<HTMLTableCellElement>,
+    strike: number,
+    expiry: string,
+    value: number | null,
+    isMaxPos: boolean,
+    isMaxAbs: boolean,
+  ) => {
     const box = boxRef.current;
     if (!box) return;
     const r = box.getBoundingClientRect();
@@ -114,6 +259,8 @@ export default function ContourMatrix({
       strike,
       expiry,
       value,
+      isMaxPos,
+      isMaxAbs,
       x: e.clientX - r.left + box.scrollLeft + 12,
       y: e.clientY - r.top + box.scrollTop + 12,
     });
@@ -122,6 +269,15 @@ export default function ContourMatrix({
   return (
     <div className="cm-wrap">
       <div className="cm-status">
+        <div className="seg" role="group" aria-label="Matrix color scale">
+          <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
+            Magma
+          </button>
+          <button type="button" aria-pressed={scale === "diverging"} onClick={() => setScale("diverging")}>
+            Diverging
+          </button>
+        </div>
+
         <span className={`cm-badge ${d.stale ? "warn" : "ok"}`}>
           {d.stale ? "Cache expired (stale)" : "Cache ok (not stale)"}
         </span>
@@ -140,7 +296,35 @@ export default function ContourMatrix({
         {spotOutOfRange && <span className="cm-meta cm-warn">Spot {spotText} is outside visible range</span>}
       </div>
 
-      <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 42) }} onMouseLeave={() => setHover(null)}>
+      <div className="cm-scale-bar">
+        {scale === "magma" ? (
+          <>
+            <span className="cm-meta">min {compactGex(stats.minVal)}</span>
+            <div className="cm-ramp" style={{ background: MAGMA_GRADIENT }}>
+              {zeroMarkerPct !== null && (
+                <i className="cm-zero-tick" style={{ left: `${zeroMarkerPct.toFixed(2)}%` }} title="$0 position on current [min, max] ramp" />
+              )}
+            </div>
+            <span className="cm-meta">max {compactGex(stats.maxVal)}</span>
+            <span className="cm-meta">
+              Magma maps visible cell net_gex monotonically across [min, max] (deep purple = min, bright yellow = max
+              {zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""}). Net column uses its own [min, max].
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="cm-sw neg" />
+            <span className="cm-meta">negative</span>
+            <span className="cm-sw pos" />
+            <span className="cm-meta">positive</span>
+            <span className="cm-meta">
+              Diverging scale centers at $0 using visible max |cell| = {compactGex(stats.maxAbs)}. Net column uses max |row| = {compactGex(maxRowAbs)}.
+            </span>
+          </>
+        )}
+      </div>
+
+      <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 74) }} onMouseLeave={() => setHover(null)}>
         <table>
           <thead>
             <tr>
@@ -170,29 +354,38 @@ export default function ContourMatrix({
                       <td
                         key={exp}
                         className="cm-missing"
-                        onMouseMove={(e) => onMove(e, k, exp, null)}
+                        onMouseMove={(e) => onMove(e, k, exp, null, false, false)}
                       >
-                        -
+                        —
                       </td>
                     );
                   }
+                  const isMaxAbs = stats.maxAbs > 0 && Math.abs(v) === stats.maxAbs;
+                  const isMaxPos = stats.maxPos !== null && v === stats.maxPos;
+                  const paint = cellPaint(v);
+                  const cls = isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : "";
                   return (
                     <td
                       key={exp}
-                      style={{ background: matrixColor(v, maxCell, 0.85) }}
-                      onMouseMove={(e) => onMove(e, k, exp, v)}
+                      className={cls}
+                      style={{ background: paint.bg, color: paint.fg }}
+                      onMouseMove={(e) => onMove(e, k, exp, v, isMaxPos, isMaxAbs)}
                     >
-                      {gex(v, { sign: true })}
+                      {compactGex(v)}
                     </td>
                   );
                 })}
                 {rowTotals[i] === null || rowTotals[i] === undefined ? (
-                  <td className="net cm-missing">-</td>
-                ) : (
-                  <td className="net" style={{ background: matrixColor(rowTotals[i], maxRow, 0.85) }}>
-                    {gex(rowTotals[i], { sign: true })}
-                  </td>
-                )}
+                  <td className="net cm-missing">—</td>
+                ) : (() => {
+                  const rt = rowTotals[i] as number;
+                  const paint = rowPaint(rt);
+                  return (
+                    <td className="net" style={{ background: paint.bg, color: paint.fg }}>
+                      {compactGex(rt)}
+                    </td>
+                  );
+                })()}
               </tr>
             ))}
           </tbody>
@@ -200,12 +393,17 @@ export default function ContourMatrix({
 
         {hover && (
           <div className="cm-tip" style={{ left: hover.x, top: hover.y }}>
-            <div><b>{fut ? futPx(toFut(hover.strike, fut)) : fmtStrike(hover.strike)}</b> | {hover.expiry}</div>
+            <div>
+              <b>{fut ? futPx(toFut(hover.strike, fut)) : fmtStrike(hover.strike)}</b> | {hover.expiry}
+              {hover.isMaxAbs && <span className="cm-tip-tag"> max |cell|</span>}
+              {!hover.isMaxAbs && hover.isMaxPos && <span className="cm-tip-tag"> max +</span>}
+            </div>
             {hover.value === null ? (
               <div className="cm-tip-muted">No valid contract data</div>
             ) : (
               <div>
-                net_gex: {gex(hover.value, { sign: true })} ({hover.value.toLocaleString("en-US", { maximumFractionDigits: 0 })} {unit})
+                net_gex: {hover.value > 0 ? "+" : ""}
+                {hover.value.toLocaleString("en-US", { maximumFractionDigits: 2 })} <code>{unit}</code>
               </div>
             )}
           </div>
@@ -213,11 +411,11 @@ export default function ContourMatrix({
       </div>
 
       <div className="cm-legend">
-        <span><i className="cm-sw pos" /> positive net GEX</span>
-        <span><i className="cm-sw neg" /> negative net GEX</span>
-        <span><i className="cm-sw miss" /> missing (no valid contract)</span>
+        <span><i className="cm-sw ext-abs" /> max |cell|</span>
+        <span><i className="cm-sw ext-pos" /> max positive (if distinct)</span>
+        <span><i className="cm-sw miss" /> missing (no valid contract, shown as —)</span>
         <span className="cm-meta">
-          Linear scale: max |cell| {gex(maxCell)}. Unit: <code>{unit}</code>. Same aggregation as ContourCard (sidebar uses full chain, excludes 0DTE for dominant_wall).
+          Unit: <code>{unit}</code>. Same aggregation as ContourCard (sidebar uses full chain and excludes 0DTE for dominant_wall).
         </span>
       </div>
     </div>
