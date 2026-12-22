@@ -906,6 +906,7 @@ export interface ContourEvolution {
   positions: HeatPositions;
   baseline_mode: ContourBaseline;
   range_pct: number;
+  expiry?: string;
   source: string;
   unit?: string;
   pct_basis?: "magnitude_abs" | string;

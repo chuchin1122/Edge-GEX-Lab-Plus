@@ -270,12 +270,19 @@ def contour_evolution(
     positions: str = Query("oi", pattern="^(oi|oi_vol)$"),
     baseline: str = Query("15m", pattern="^(5m|15m|30m|60m|first)$"),
     range: float = Query(5.0, gt=0, le=10),  # noqa: A002 (query name matches /api/heatmap)
+    expiry: str | None = Query(None),
 ):
     """Read-only same-day intraday evolution from real live snapshots only (no modeled frames, no structural_score)."""
     t = _ticker(ticker)
+    exp_iso: str | None = None
+    if expiry is not None and expiry.strip():
+        try:
+            exp_iso = date.fromisoformat(expiry.strip()).isoformat()
+        except ValueError:
+            raise HTTPException(400, "expiry must be YYYY-MM-DD")
     try:
         from gexlab import contour_evolution as CE
-        result = CE.evolution_for_ticker(t, positions=positions, baseline=baseline, range_pct=range)
+        result = CE.evolution_for_ticker(t, positions=positions, baseline=baseline, range_pct=range, expiry=exp_iso)
         result.pop("structural_score", None)
         return result
     except Exception as e:  # noqa: BLE001 - optional evolution must never break core API
@@ -286,6 +293,7 @@ def contour_evolution(
             "positions": positions,
             "baseline_mode": baseline,
             "range_pct": range,
+            "expiry": exp_iso,
             "source": "nightwatch-contour",
             "reason": "evolution_error",
             "message": str(e),

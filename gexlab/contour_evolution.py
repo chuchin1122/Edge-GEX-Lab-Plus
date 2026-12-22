@@ -32,11 +32,22 @@ MIN_PCT_DISPLAY = 5.0
 MIN_STRENGTH_REL = 0.05
 
 
-def _aggregate_column(col: heatmap.Column, positions: str) -> dict[float, float]:
-    """Sum signed per-contract GEX by rounded strike for a single real live column."""
-    gex_arr, _ = heatmap.values(col.book, col.spot, col.at_s, positions)
+def _aggregate_column(
+    col: heatmap.Column,
+    positions: str,
+    expiry: str | None = None,
+) -> dict[float, float]:
+    """Sum signed per-contract GEX by rounded strike for a single real live column.
+
+    When `expiry` is provided, restricts aggregation to that exact expiration date
+    only (never mixes other expirations into a single-expiry delta).
+    """
+    book = col.book.only({expiry}) if expiry is not None else col.book
+    if not len(book):
+        return {}
+    gex_arr, _ = heatmap.values(book, col.spot, col.at_s, positions)
     totals: dict[float, float] = defaultdict(float)
-    for k, val in zip(col.book.K, gex_arr):
+    for k, val in zip(book.K, gex_arr):
         kf = round(float(k), 4)
         vf = float(val)
         if math.isfinite(vf):
@@ -59,6 +70,7 @@ def _unavailable(
     frame_count: int = 0,
     latest_at: str | None = None,
     available_span_min: float | None = None,
+    expiry: str | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "available": False,
@@ -72,6 +84,8 @@ def _unavailable(
         "message": message,
         "frame_count": frame_count,
     }
+    if expiry is not None:
+        out["expiry"] = expiry
     if latest_at is not None:
         out["latest_at"] = latest_at
     if available_span_min is not None:
@@ -86,6 +100,7 @@ def compute_from_columns(
     positions: str = "oi",
     baseline: str = "15m",
     range_pct: float = 5.0,
+    expiry: str | None = None,
 ) -> dict[str, Any]:
     """Compute row-level intraday evolution from real `live` heatmap columns."""
     symbol = ticker.upper()
@@ -112,6 +127,7 @@ def compute_from_columns(
             "no_live_frames",
             "No live intraday snapshots recorded for this session yet.",
             frame_count=0,
+            expiry=expiry,
         )
 
     latest = live[-1]
@@ -126,6 +142,7 @@ def compute_from_columns(
             "Only 1 live snapshot recorded today; need at least 2 frames to compute evolution.",
             frame_count=1,
             latest_at=latest_at,
+            expiry=expiry,
         )
 
     span_min = (latest.t - live[0].t).total_seconds() / 60.0
@@ -142,6 +159,7 @@ def compute_from_columns(
                 frame_count=count,
                 latest_at=latest_at,
                 available_span_min=span_min,
+                expiry=expiry,
             )
     else:
         target = latest.t - timedelta(minutes=BASELINE_MINUTES[baseline])
@@ -157,6 +175,7 @@ def compute_from_columns(
                 frame_count=count,
                 latest_at=latest_at,
                 available_span_min=span_min,
+                expiry=expiry,
             )
 
     if positions == "oi_vol" and (not _has_volume(latest) or not _has_volume(base)):
@@ -170,10 +189,25 @@ def compute_from_columns(
             frame_count=count,
             latest_at=latest_at,
             available_span_min=span_min,
+            expiry=expiry,
         )
 
-    now_map = _aggregate_column(latest, positions)
-    base_map = _aggregate_column(base, positions)
+    if expiry is not None and (expiry not in latest.book.expiries or expiry not in base.book.expiries):
+        return _unavailable(
+            symbol,
+            positions,
+            baseline,
+            range_pct,
+            "expiry_missing",
+            f"Expiration {expiry} is not present in both comparison snapshots.",
+            frame_count=count,
+            latest_at=latest_at,
+            available_span_min=span_min,
+            expiry=expiry,
+        )
+
+    now_map = _aggregate_column(latest, positions, expiry)
+    base_map = _aggregate_column(base, positions, expiry)
     all_strikes = set(now_map) | set(base_map)
     lo = latest.spot * (1.0 - range_pct / 100.0)
     hi = latest.spot * (1.0 + range_pct / 100.0)
@@ -225,7 +259,7 @@ def compute_from_columns(
         )
 
     elapsed_min = round((latest.t - base.t).total_seconds() / 60.0, 1)
-    return {
+    result: dict[str, Any] = {
         "available": True,
         "ticker": symbol,
         "positions": positions,
@@ -248,6 +282,9 @@ def compute_from_columns(
         },
         "rows": rows,
     }
+    if expiry is not None:
+        result["expiry"] = expiry
+    return result
 
 
 def evolution_for_ticker(
@@ -256,8 +293,9 @@ def evolution_for_ticker(
     positions: str = "oi",
     baseline: str = "15m",
     range_pct: float = 5.0,
+    expiry: str | None = None,
 ) -> dict[str, Any]:
-    """Read real intraday live snapshots for `ticker` and compute row-level evolution."""
+    """Read real intraday live snapshots for `ticker` and compute row-level (or single-expiry) evolution."""
     symbol = ticker.upper()
     if positions not in VALID_POSITIONS:
         raise ValueError(f"positions must be one of {', '.join(VALID_POSITIONS)}")
@@ -272,6 +310,7 @@ def evolution_for_ticker(
             "demo_mode",
             "Intraday evolution is disabled in demo mode because synthetic fixtures have no real history.",
             frame_count=0,
+            expiry=expiry,
         )
 
     from gexlab import service
@@ -287,4 +326,5 @@ def evolution_for_ticker(
         positions=positions,
         baseline=baseline,
         range_pct=range_pct,
+        expiry=expiry,
     )

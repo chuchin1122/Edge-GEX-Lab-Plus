@@ -72,15 +72,14 @@
   border-color: rgba(47, 230, 255, 0.45);
 }
 
-.cm-delta-col {
-  border-left: 1px solid var(--line-2, #2a2235);
-  text-align: center !important;
-  min-width: 58px;
-  background: #07050c;
-}
-
-.cm-delta-off {
-  opacity: 0.48;
+.cm-cell-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+  height: 18px;
+  line-height: 18px;
+  vertical-align: middle;
 }
 
 .cm-pill {

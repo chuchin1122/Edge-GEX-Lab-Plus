@@ -140,3 +140,62 @@ def test_api_contour_evolution_demo_degrades_honestly(monkeypatch):
     assert r_err.status_code == 200
     assert r_err.json()["available"] is False and r_err.json()["reason"] == "evolution_error"
     assert client.get("/api/health").status_code == 200
+
+
+def _multi_exp_col(
+    minute_offset: int,
+    spot: float,
+    rows: list[tuple[float, float, float, int, date]],
+) -> heatmap.Column:
+    """rows: [(strike, iv, oi, sign, expiry), ...]"""
+    t = datetime(2026, 12, 18, 15, 0, 0, tzinfo=UTC) + timedelta(minutes=minute_offset)
+    exps = sorted({r[4].isoformat() for r in rows})
+    exp_idx = {e: i for i, e in enumerate(exps)}
+    book = heatmap.Book(
+        K=np.array([r[0] for r in rows], dtype=np.float32),
+        iv=np.array([r[1] for r in rows], dtype=np.float32),
+        sign=np.array([r[3] for r in rows], dtype=np.int8),
+        oi=np.array([r[2] for r in rows], dtype=np.float32),
+        vol=np.zeros(len(rows), dtype=np.float32),
+        settle_s=np.array([settlement_dt(r[4], "PM", CAL).timestamp() for r in rows], dtype=float),
+        exp=np.array([exp_idx[r[4].isoformat()] for r in rows], dtype=np.int16),
+        expiries=exps,
+    )
+    return heatmap.Column(t=t, spot=spot, at_s=t.timestamp(), book=book, kind="live")
+
+
+def test_single_expiry_filter_isolates_0dte_from_future_expiry():
+    d0 = date(2026, 12, 18)
+    d1 = date(2026, 12, 22)
+    # 0DTE strike 100 grows +20% (100k -> 120k), while future expiry d1 collapses -90% (500k -> 50k).
+    base = _multi_exp_col(0, 100.0, [(100.0, 0.20, 100_000.0, 1, d0), (100.0, 0.20, 500_000.0, 1, d1)])
+    now = _multi_exp_col(15, 100.0, [(100.0, 0.20, 120_000.0, 1, d0), (100.0, 0.20, 50_000.0, 1, d1)])
+
+    res_0dte = CE.compute_from_columns("SPY", [base, now], baseline="15m", expiry=d0.isoformat())
+    assert res_0dte["available"] is True
+    assert res_0dte["expiry"] == d0.isoformat()
+    row = res_0dte["rows"][0]
+    assert row["status"] == "changed"
+    # Only 0DTE contributes: must be positive growth (~+20%), never dragged negative by d1!
+    assert row["delta_gex"] > 0
+    assert row["delta_pct_abs"] > 15.0
+
+    res_missing = CE.compute_from_columns("SPY", [base, now], baseline="15m", expiry="2026-12-29")
+    assert res_missing["available"] is False
+    assert res_missing["reason"] == "expiry_missing"
+    assert res_missing["expiry"] == "2026-12-29"
+
+
+def test_api_contour_evolution_expiry_validation(monkeypatch):
+    from gexlab import api, service
+
+    monkeypatch.setenv("GEXLAB_DEMO", "1")
+    service._CHAINS.clear()
+    client = TestClient(api.app, base_url="http://127.0.0.1")
+
+    r = client.get("/api/contour/evolution", params={"ticker": "SPY", "expiry": "2026-10-16"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available"] is False and body["reason"] == "demo_mode" and body["expiry"] == "2026-10-16"
+
+    assert client.get("/api/contour/evolution", params={"ticker": "SPY", "expiry": "not-a-date"}).status_code == 400
