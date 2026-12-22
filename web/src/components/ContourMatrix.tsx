@@ -24,6 +24,8 @@ interface HoverState {
   evo?: ContourEvolutionRow;
   x: number;
   y: number;
+  flipX: boolean;
+  flipY: boolean;
 }
 
 const BASELINE_OPTIONS: readonly ContourBaseline[] = ["5m", "15m", "30m", "60m", "first"];
@@ -177,7 +179,7 @@ export default function ContourMatrix({
     [ticker, positions, baseline, rangePct, zeroDteExpiry, refreshKey],
     Boolean(zeroDteExpiry),
   );
-  const evo =
+  const evoMatched =
     zeroDteExpiry &&
     evoRes.data &&
     evoRes.data.ticker === ticker &&
@@ -187,13 +189,19 @@ export default function ContourMatrix({
     evoRes.data.expiry === zeroDteExpiry
       ? evoRes.data
       : null;
+  const evoSessionMatches = Boolean(
+    evoMatched && d?.session_date_et && evoMatched.session_date === d.session_date_et,
+  );
+  const evo = evoMatched && (!evoMatched.available || evoSessionMatches) ? evoMatched : null;
+  const evoActive = Boolean(evo?.available && evoSessionMatches);
+  const evoSessionMismatch = Boolean(evoMatched?.available && !evoSessionMatches);
   const evoByStrike = useMemo(() => {
     const map = new Map<number, ContourEvolutionRow>();
-    if (evo?.available && evo.rows) {
+    if (evoActive && evo?.rows) {
       for (const r of evo.rows) map.set(Math.round(r.strike * 10000) / 10000, r);
     }
     return map;
-  }, [evo]);
+  }, [evoActive, evo]);
   const spotIdx = spot !== undefined ? strikes.findIndex((k) => k <= spot) : -1;
   const spotOutOfRange =
     spot !== undefined && strikes.length > 0 && (spot > strikes[0] || spot < strikes[strikes.length - 1]);
@@ -253,6 +261,10 @@ export default function ContourMatrix({
   }, [cells, rowTotals]);
 
   useEffect(() => {
+    setHover(null);
+  }, [ticker, positions, rangePct, baseline, zeroDteExpiry]);
+
+  useEffect(() => {
     const box = boxRef.current;
     if (!box || !d?.available || !strikes.length) return;
     const key = `${d.ticker}|${d.range_pct}|${d.positions}`;
@@ -287,8 +299,10 @@ export default function ContourMatrix({
   const isFixture = Boolean(d.aggregation?.warnings?.includes("Synthetic fixture"));
   const isVolFallback = Boolean(d.aggregation?.volume_fallback);
   const isOiZeroSource = Boolean(!isVolFallback && d.positions === "oi" && d.aggregation?.oi_all_zero);
-  const fallbackCellCount = d.aggregation?.volume_fallback_cells ?? 0;
-  const hasAnyCellFallback = isVolFallback || fallbackCellCount > 0 || cellVolFallback.some((row) => row.some(Boolean));
+  const fallbackCellCount =
+    d.aggregation?.visible_volume_fallback_cells ?? d.aggregation?.volume_fallback_cells ?? 0;
+  const hasAnyCellFallback =
+    isVolFallback || fallbackCellCount > 0 || cellVolFallback.some((row) => row.some(Boolean));
   const unit = d.unit ?? "usd_per_1pct_move";
   const spotText =
     spot !== undefined
@@ -333,6 +347,10 @@ export default function ContourMatrix({
     const box = boxRef.current;
     if (!box) return;
     const r = box.getBoundingClientRect();
+    const relX = e.clientX - r.left;
+    const relY = e.clientY - r.top;
+    const flipX = relX > box.clientWidth * 0.55;
+    const flipY = relY > box.clientHeight * 0.65;
     setHover({
       strike,
       expiry,
@@ -341,13 +359,18 @@ export default function ContourMatrix({
       isMaxAbs,
       volFallback,
       evo: evoRow,
-      x: e.clientX - r.left + box.scrollLeft + 12,
-      y: e.clientY - r.top + box.scrollTop + 12,
+      x: relX + box.scrollLeft + (flipX ? -12 : 12),
+      y: relY + box.scrollTop + (flipY ? -12 : 12),
+      flipX,
+      flipY,
     });
   };
 
-  const renderDeltaPill = (er: ContourEvolutionRow | undefined) => {
-    if (!evo?.available || !er) return null;
+  const renderDeltaPill = (er: ContourEvolutionRow | undefined, cellValue: number | null) => {
+    if (!evoActive || !er) return null;
+    if (cellValue === null) {
+      return er.status === "gone" ? <span className="cm-pill-none">—</span> : null;
+    }
     if (er.status === "changed" && er.delta_pct_abs !== null) {
       return (
         <span className={`cm-pill ${er.delta_pct_abs >= 0 ? "up" : "dn"}`}>
@@ -358,7 +381,6 @@ export default function ContourMatrix({
     }
     if (er.status === "flipped") return <span className="cm-pill flip">FLIP</span>;
     if (er.status === "new") return <span className="cm-pill new">NEW</span>;
-    if (er.status === "gone") return <span className="cm-pill-none">—</span>;
     return null;
   };
 
@@ -386,9 +408,16 @@ export default function ContourMatrix({
           <span className="cm-badge muted" title="No 0DTE column in the current matrix window.">
             0DTE Δ% unavailable (no 0DTE)
           </span>
-        ) : evo && evo.available ? (
+        ) : evoActive && evo ? (
           <span className="cm-badge ok" title={`0DTE (${zeroDteExpiry}) self time-series delta vs ${evo.baseline_mode}`}>
             0DTE Δ% vs {evo.baseline_mode} ({evo.elapsed_min}m ago)
+          </span>
+        ) : evoSessionMismatch ? (
+          <span
+            className="cm-badge muted"
+            title={`Evolution snapshot session (${evoMatched?.session_date ?? "unknown"}) does not match matrix session (${d.session_date_et ?? "unknown"}).`}
+          >
+            0DTE Δ% unavailable (session_date_mismatch)
           </span>
         ) : evo ? (
           <span className="cm-badge muted" title={evo.message ?? ""}>
@@ -492,7 +521,7 @@ export default function ContourMatrix({
                   title={isSel ? `Selected in top EXPIRY selector (${exp}). Matrix keeps all columns visible.` : exp}
                 >
                   {new Date(`${exp}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" })}
-                  <small>{isZero && evo?.available ? `${dte} · Δ${evo.elapsed_min ?? ""}m` : dte}</small>
+                  <small>{isZero && evoActive && evo ? `${dte} · Δ${evo.elapsed_min ?? ""}m` : dte}</small>
                 </th>
                 );
               })}
@@ -513,14 +542,14 @@ export default function ContourMatrix({
                 {expirations.map((exp, j) => {
                   const v = cells[i]?.[j] ?? null;
                   const isZero = exp === zeroDteExpiry;
-                  const pill = isZero ? renderDeltaPill(er) : null;
+                  const pill = isZero ? renderDeltaPill(er, v) : null;
                   const selCls = isSubsetSelection && selectedSet.has(exp) ? "cm-td-selected" : "";
                   if (v === null) {
                     return (
                       <td
                         key={exp}
                         className={`cm-missing ${selCls}`.trim()}
-                        onMouseMove={(e) => onMove(e, k, exp, null, false, false, isZero && evo?.available ? er : undefined)}
+                        onMouseMove={(e) => onMove(e, k, exp, null, false, false, isZero && evoActive && er?.status === "gone" ? er : undefined)}
                       >
                         {pill ? (
                           <span className="cm-cell-inner">
@@ -535,7 +564,7 @@ export default function ContourMatrix({
                   }
                   const isMaxAbs = stats.maxAbs > 0 && Math.abs(v) === stats.maxAbs;
                   const isMaxPos = stats.maxPos !== null && v === stats.maxPos;
-                  const isCellFb = Boolean(cellVolFallback[i]?.[j] ?? isVolFallback);
+                  const isCellFb = cellVolFallback.length > 0 ? Boolean(cellVolFallback[i]?.[j]) : isVolFallback;
                   const paint = cellPaint(v);
                   const cls = `${isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : ""} ${isCellFb ? "cm-vol-fb" : ""} ${selCls}`.trim();
                   return (
@@ -543,7 +572,7 @@ export default function ContourMatrix({
                       key={exp}
                       className={cls}
                       style={{ background: paint.bg, color: paint.fg }}
-                      onMouseMove={(e) => onMove(e, k, exp, v, isMaxPos, isMaxAbs, isZero && evo?.available ? er : undefined, isCellFb)}
+                      onMouseMove={(e) => onMove(e, k, exp, v, isMaxPos, isMaxAbs, isZero && evoActive && er?.status !== "gone" ? er : undefined, isCellFb)}
                     >
                       {pill ? (
                         <span className="cm-cell-inner">
@@ -561,10 +590,11 @@ export default function ContourMatrix({
                 ) : (() => {
                   const rt = rowTotals[i] as number;
                   const paint = rowPaint(rt);
+                  const rowCells = cells[i] ?? [];
+                  const rowFb = cellVolFallback[i] ?? [];
                   const rowAllFb =
-                    isVolFallback ||
-                    (cells[i] ?? []).some((val, colIdx) => val !== null && Boolean(cellVolFallback[i]?.[colIdx])) &&
-                      (cells[i] ?? []).every((val, colIdx) => val === null || Boolean(cellVolFallback[i]?.[colIdx]));
+                    rowCells.some((val, colIdx) => val !== null && Boolean(rowFb[colIdx])) &&
+                    rowCells.every((val, colIdx) => val === null || Boolean(rowFb[colIdx]));
                   return (
                     <td
                       className={`net${rowAllFb ? " cm-vol-fb" : ""}`}
@@ -582,7 +612,14 @@ export default function ContourMatrix({
         </table>
 
         {hover && (
-          <div className="cm-tip" style={{ left: hover.x, top: hover.y }}>
+          <div
+            className="cm-tip"
+            style={{
+              left: hover.x,
+              top: hover.y,
+              transform: `translate(${hover.flipX ? "-100%" : "0"}, ${hover.flipY ? "-100%" : "0"})`,
+            }}
+          >
             <div>
               <b>{fut ? futPx(toFut(hover.strike, fut)) : fmtStrike(hover.strike)}</b> | {hover.expiry}
               {hover.isMaxAbs && <span className="cm-tip-tag"> max |cell|</span>}

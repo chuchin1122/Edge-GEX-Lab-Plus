@@ -17,22 +17,33 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
   const [loading, setLoading] = useState<boolean>(enabled);
   const [nonce, setNonce] = useState(0);
   const seq = useRef(0);
+  const settledDeps = useRef<unknown[] | null>(null);
+
+  const depsChanged =
+    enabled &&
+    settledDeps.current !== null &&
+    (settledDeps.current.length !== deps.length ||
+      deps.some((v, i) => !Object.is(v, settledDeps.current![i])));
 
   useEffect(() => {
     if (!enabled) {
       setLoading(false);
+      setError(null);
       return;
     }
     const id = ++seq.current;
     setLoading(true);
+    setError(null);
     fn()
       .then((d) => {
         if (id !== seq.current) return;
+        settledDeps.current = deps;
         setData(d);
         setError(null);
       })
       .catch((e: unknown) => {
         if (id !== seq.current) return;
+        settledDeps.current = deps;
         setError(e instanceof Error ? e : new Error(String(e)));
       })
       .finally(() => {
@@ -42,7 +53,12 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
   }, [...deps, nonce, enabled]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
-  return { data, error, loading, reload };
+  return {
+    data,
+    error: depsChanged ? null : error,
+    loading: depsChanged ? true : loading,
+    reload,
+  };
 }
 
 /** Element size via ResizeObserver. */

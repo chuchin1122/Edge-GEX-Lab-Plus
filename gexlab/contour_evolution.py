@@ -55,8 +55,9 @@ def _aggregate_column(
     return dict(totals)
 
 
-def _has_volume(col: heatmap.Column) -> bool:
-    return bool(col.book.vol.size and np.any(col.book.vol > 0))
+def _has_volume(col: heatmap.Column, expiry: str | None = None) -> bool:
+    book = col.book.only({expiry}) if expiry is not None else col.book
+    return bool(book.vol.size and np.any(book.vol > 0))
 
 
 def _unavailable(
@@ -71,6 +72,7 @@ def _unavailable(
     latest_at: str | None = None,
     available_span_min: float | None = None,
     expiry: str | None = None,
+    session_date: str | None = None,
 ) -> dict[str, Any]:
     out: dict[str, Any] = {
         "available": False,
@@ -86,6 +88,8 @@ def _unavailable(
     }
     if expiry is not None:
         out["expiry"] = expiry
+    if session_date is not None:
+        out["session_date"] = session_date
     if latest_at is not None:
         out["latest_at"] = latest_at
     if available_span_min is not None:
@@ -101,6 +105,7 @@ def compute_from_columns(
     baseline: str = "15m",
     range_pct: float = 5.0,
     expiry: str | None = None,
+    session_date: str | None = None,
 ) -> dict[str, Any]:
     """Compute row-level intraday evolution from real `live` heatmap columns."""
     symbol = ticker.upper()
@@ -128,10 +133,12 @@ def compute_from_columns(
             "No live intraday snapshots recorded for this session yet.",
             frame_count=0,
             expiry=expiry,
+            session_date=session_date,
         )
 
     latest = live[-1]
     latest_at = iso_z(latest.t)
+    resolved_session_date = session_date or ny_today(latest.t).isoformat()
     if count == 1:
         return _unavailable(
             symbol,
@@ -143,6 +150,7 @@ def compute_from_columns(
             frame_count=1,
             latest_at=latest_at,
             expiry=expiry,
+            session_date=resolved_session_date,
         )
 
     span_min = (latest.t - live[0].t).total_seconds() / 60.0
@@ -160,6 +168,7 @@ def compute_from_columns(
                 latest_at=latest_at,
                 available_span_min=span_min,
                 expiry=expiry,
+                session_date=resolved_session_date,
             )
     else:
         target = latest.t - timedelta(minutes=BASELINE_MINUTES[baseline])
@@ -176,21 +185,8 @@ def compute_from_columns(
                 latest_at=latest_at,
                 available_span_min=span_min,
                 expiry=expiry,
+                session_date=resolved_session_date,
             )
-
-    if positions == "oi_vol" and (not _has_volume(latest) or not _has_volume(base)):
-        return _unavailable(
-            symbol,
-            positions,
-            baseline,
-            range_pct,
-            "no_volume_baseline",
-            "One or both comparison snapshots lack intraday volume; cannot compare oi_vol reliably.",
-            frame_count=count,
-            latest_at=latest_at,
-            available_span_min=span_min,
-            expiry=expiry,
-        )
 
     if expiry is not None and (expiry not in latest.book.expiries or expiry not in base.book.expiries):
         return _unavailable(
@@ -204,6 +200,22 @@ def compute_from_columns(
             latest_at=latest_at,
             available_span_min=span_min,
             expiry=expiry,
+            session_date=resolved_session_date,
+        )
+
+    if positions == "oi_vol" and (not _has_volume(latest, expiry) or not _has_volume(base, expiry)):
+        return _unavailable(
+            symbol,
+            positions,
+            baseline,
+            range_pct,
+            "no_volume_baseline",
+            "One or both comparison snapshots lack intraday volume; cannot compare oi_vol reliably.",
+            frame_count=count,
+            latest_at=latest_at,
+            available_span_min=span_min,
+            expiry=expiry,
+            session_date=resolved_session_date,
         )
 
     now_map = _aggregate_column(latest, positions, expiry)
@@ -265,6 +277,7 @@ def compute_from_columns(
         "positions": positions,
         "baseline_mode": baseline,
         "range_pct": float(range_pct),
+        "session_date": resolved_session_date,
         "source": SOURCE_NAME,
         "unit": GEX_UNIT,
         "pct_basis": "magnitude_abs",
@@ -319,6 +332,19 @@ def evolution_for_ticker(
     cal = service.get_calendar(now)
     win = heatmap.session_window(cal, now) if cal is not None else None
     day = win[0] if win is not None else ny_today(now)
+    session_date = day.isoformat()
+    if expiry is not None and cal is not None and heatmap.before_open(cal, now) and session_date != expiry:
+        return _unavailable(
+            symbol,
+            positions,
+            baseline,
+            range_pct,
+            "session_date_mismatch",
+            f"Market has not opened yet; previous session ({session_date}) snapshots cannot be used for {expiry}.",
+            frame_count=0,
+            expiry=expiry,
+            session_date=session_date,
+        )
     cols = heatmap.live_columns(symbol, day)
     return compute_from_columns(
         symbol,
@@ -327,4 +353,5 @@ def evolution_for_ticker(
         baseline=baseline,
         range_pct=range_pct,
         expiry=expiry,
+        session_date=session_date,
     )

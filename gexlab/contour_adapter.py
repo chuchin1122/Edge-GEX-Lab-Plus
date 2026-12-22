@@ -127,12 +127,31 @@ def _scan_raw_oi_vol(
     )
 
 
-def _build_snapshot(
+def _allow_volume_now() -> bool:
+    """Match service.build_map(): disable oi_vol before today's regular open."""
+    from gexlab import config, heatmap, service
+    from gexlab.engine.calendar import utc_now
+
+    if config.is_demo():
+        return True
+    now = utc_now()
+    cal = service.get_calendar(now)
+    return not heatmap.before_open(cal, now)
+
+
+def _build_snapshot_with_cells(
     chain: Chain,
     *,
     positions: str = "oi",
     data_freshness_seconds: float | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+    allow_volume: bool = True,
+) -> tuple[
+    dict[str, Any],
+    dict[str, Any],
+    dict[tuple[float, str], int],
+    dict[tuple[float, str], int],
+    bool,
+]:
     if positions not in VALID_POSITIONS:
         raise ValueError(f"positions must be one of {', '.join(VALID_POSITIONS)}")
 
@@ -158,14 +177,20 @@ def _build_snapshot(
     ) = _scan_raw_oi_vol(raw_contracts)
     oi_all_zero = raw_valid_count > 0 and oi_total == 0
     volume_fallback = False
+    volume_used = False
 
     contracts = raw_contracts
     if positions == "oi_vol":
         has_volume = any(c.valid and (c.volume or 0) > 0 for c in raw_contracts)
-        if has_volume:
+        if not allow_volume:
+            warnings.append(
+                "Before market open; falling back to open-interest GEX."
+            )
+        elif has_volume:
             from gexlab import service
 
             contracts = service.with_volume(raw_contracts, float(spot))
+            volume_used = True
             volume_fallback = oi_all_zero and volume_applied_contracts > 0
         else:
             warnings.append(
@@ -240,7 +265,7 @@ def _build_snapshot(
             for key in totals
             if raw_cell_oi.get(key, 0) == 0 and raw_cell_vol_applied.get(key, 0) > 0
         )
-        if positions == "oi_vol"
+        if volume_used
         else 0
     )
 
@@ -260,6 +285,22 @@ def _build_snapshot(
         "volume_fallback": volume_fallback,
         "volume_fallback_cells": volume_fallback_cells,
     }
+    return snapshot, stats, raw_cell_oi, raw_cell_vol_applied, volume_used
+
+
+def _build_snapshot(
+    chain: Chain,
+    *,
+    positions: str = "oi",
+    data_freshness_seconds: float | None = None,
+    allow_volume: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    snapshot, stats, _, _, _ = _build_snapshot_with_cells(
+        chain,
+        positions=positions,
+        data_freshness_seconds=data_freshness_seconds,
+        allow_volume=allow_volume,
+    )
     return snapshot, stats
 
 
@@ -297,6 +338,7 @@ def analyze_chain(
     include_score: bool = False,
     positions: str = "oi",
     data_freshness_seconds: float | None = None,
+    allow_volume: bool = True,
 ) -> dict[str, Any]:
     """Run offline Contour analysis on a finalized Edge GEX Lab `Chain`.
 
@@ -308,6 +350,7 @@ def analyze_chain(
         chain,
         positions=positions,
         data_freshness_seconds=data_freshness_seconds,
+        allow_volume=allow_volume,
     )
     analysis = analyze_heatmap(
         snapshot,
@@ -353,6 +396,7 @@ def analyze_ticker(
         expiration=expiration,
         include_score=include_score,
         positions=positions,
+        allow_volume=_allow_volume_now(),
     )
     result["stale"] = stale
     return result
@@ -383,6 +427,7 @@ def matrix_from_chain(
     positions: str = "oi",
     range_pct: float = 5.0,
     data_freshness_seconds: float | None = None,
+    allow_volume: bool = True,
 ) -> dict[str, Any]:
     """Build a read-only strike x expiry net GEX matrix from `_build_snapshot()`.
 
@@ -397,11 +442,11 @@ def matrix_from_chain(
     ):
         raise ValueError("range_pct must be > 0 and <= 10.")
 
-    _, _, _, _, _, raw_cell_oi, raw_cell_vol_applied = _scan_raw_oi_vol(chain.contracts or [])
-    snapshot, stats = _build_snapshot(
+    snapshot, stats, raw_cell_oi, raw_cell_vol_applied, volume_used = _build_snapshot_with_cells(
         chain,
         positions=positions,
         data_freshness_seconds=data_freshness_seconds,
+        allow_volume=allow_volume,
     )
     data = snapshot["data"]
     spot = float(data["spot_usd"])
@@ -431,6 +476,7 @@ def matrix_from_chain(
     row_totals: list[float | None] = []
     max_abs_cell = 0.0
     max_abs_row_total = 0.0
+    visible_volume_fallback_cells = 0
 
     for k in strikes:
         row: list[float | None] = []
@@ -441,11 +487,13 @@ def matrix_from_chain(
             val = grid.get((k, exp))
             row.append(val)
             is_fb = (
-                positions == "oi_vol"
+                volume_used
                 and val is not None
                 and raw_cell_oi.get((k, exp), 0) == 0
                 and raw_cell_vol_applied.get((k, exp), 0) > 0
             )
+            if is_fb:
+                visible_volume_fallback_cells += 1
             fb_row.append(is_fb)
             if val is not None:
                 has_any = True
@@ -460,6 +508,8 @@ def matrix_from_chain(
                 max_abs_row_total = abs(total)
         else:
             row_totals.append(None)
+
+    stats["visible_volume_fallback_cells"] = visible_volume_fallback_cells
 
     if expirations:
         min_exp = expirations[0]
@@ -510,6 +560,11 @@ def matrix_for_ticker(
     from gexlab import service
 
     chain, _slot, stale = service.cached_chain(ticker)
-    result = matrix_from_chain(chain, positions=positions, range_pct=range_pct)
+    result = matrix_from_chain(
+        chain,
+        positions=positions,
+        range_pct=range_pct,
+        allow_volume=_allow_volume_now(),
+    )
     result["stale"] = stale
     return result

@@ -199,3 +199,72 @@ def test_api_contour_evolution_expiry_validation(monkeypatch):
     assert body["available"] is False and body["reason"] == "demo_mode" and body["expiry"] == "2026-10-16"
 
     assert client.get("/api/contour/evolution", params={"ticker": "SPY", "expiry": "not-a-date"}).status_code == 400
+
+
+def test_single_expiry_oi_vol_checks_target_expiry_volume_only():
+    d0 = date(2026, 12, 18)
+    d1 = date(2026, 12, 22)
+
+    def _col_with_vols(minute_offset: int, vol_d0: float, vol_d1: float) -> heatmap.Column:
+        t = datetime(2026, 12, 18, 15, 0, 0, tzinfo=UTC) + timedelta(minutes=minute_offset)
+        exps = [d0.isoformat(), d1.isoformat()]
+        book = heatmap.Book(
+            K=np.array([100.0, 100.0], dtype=np.float32),
+            iv=np.array([0.20, 0.20], dtype=np.float32),
+            sign=np.array([1, 1], dtype=np.int8),
+            oi=np.array([100_000.0, 100_000.0], dtype=np.float32),
+            vol=np.array([vol_d0, vol_d1], dtype=np.float32),
+            settle_s=np.array(
+                [settlement_dt(d0, "PM", CAL).timestamp(), settlement_dt(d1, "PM", CAL).timestamp()],
+                dtype=float,
+            ),
+            exp=np.array([0, 1], dtype=np.int16),
+            expiries=exps,
+        )
+        return heatmap.Column(t=t, spot=100.0, at_s=t.timestamp(), book=book, kind="live")
+
+    # Base frame has volume ONLY on future expiry d1, NOT on 0DTE d0.
+    base = _col_with_vols(0, vol_d0=0.0, vol_d1=500.0)
+    now = _col_with_vols(15, vol_d0=800.0, vol_d1=900.0)
+
+    res_d0 = CE.compute_from_columns("SPY", [base, now], positions="oi_vol", baseline="15m", expiry=d0.isoformat())
+    assert res_d0["available"] is False
+    assert res_d0["reason"] == "no_volume_baseline"
+    assert res_d0["session_date"] == "2026-12-18"
+
+    # Missing expiry still reports expiry_missing before volume checks.
+    res_missing = CE.compute_from_columns("SPY", [base, now], positions="oi_vol", baseline="15m", expiry="2026-12-29")
+    assert res_missing["available"] is False
+    assert res_missing["reason"] == "expiry_missing"
+    assert res_missing["session_date"] == "2026-12-18"
+
+    # When target expiry d0 has volume in both frames, computation succeeds and exposes session_date.
+    base_ok = _col_with_vols(0, vol_d0=400.0, vol_d1=0.0)
+    res_ok = CE.compute_from_columns("SPY", [base_ok, now], positions="oi_vol", baseline="15m", expiry=d0.isoformat())
+    assert res_ok["available"] is True
+    assert res_ok["session_date"] == "2026-12-18"
+
+
+def test_evolution_for_ticker_rejects_preopen_previous_session_for_today_0dte(monkeypatch):
+    from gexlab import config, service
+
+    # 2026-12-18 08:30 ET (13:30 UTC): before regular open, so session_window falls back to 2026-12-17.
+    pre_open_now = datetime(2026, 12, 18, 13, 30, 0, tzinfo=UTC)
+    monkeypatch.setattr(config, "is_demo", lambda: False)
+    monkeypatch.setattr(CE, "utc_now", lambda: pre_open_now)
+    monkeypatch.setattr(service, "get_calendar", lambda _now=None: CAL)
+
+    called = {"live_columns": False}
+
+    def _fail_if_called(*args, **kwargs):
+        called["live_columns"] = True
+        return []
+
+    monkeypatch.setattr(heatmap, "live_columns", _fail_if_called)
+
+    res = CE.evolution_for_ticker("SPY", positions="oi", baseline="15m", range_pct=5.0, expiry="2026-12-18")
+    assert res["available"] is False
+    assert res["reason"] == "session_date_mismatch"
+    assert res["session_date"] == "2026-12-17"
+    assert res["expiry"] == "2026-12-18"
+    assert called["live_columns"] is False

@@ -427,4 +427,71 @@ def test_oi_zero_and_volume_fallback_metadata_and_matrix_flags():
     assert m_mix["aggregation"]["oi_all_zero"] is False
     assert m_mix["aggregation"]["volume_fallback"] is False
     assert m_mix["aggregation"]["volume_fallback_cells"] == 1
+    assert m_mix["aggregation"]["visible_volume_fallback_cells"] == 1
     assert m_mix["cell_vol_fallback"] == [[False, False], [True, False]]
+
+
+def test_preopen_disables_volume_fallback_and_visible_fallback_excludes_clipped(monkeypatch):
+    d0 = date(2026, 10, 16)
+
+    def _c(sym: str, strike: float, oi: int, vol: int, gamma: float = 0.02, gex: float = 0.0):
+        return Contract(
+            symbol=sym,
+            root="SPXW",
+            expiry=d0,
+            settlement="PM",
+            strike=strike,
+            type="call",
+            multiplier=100,
+            oi=oi,
+            volume=vol,
+            gamma=gamma,
+            iv=0.20,
+            gex=gex,
+            T=0.01,
+            valid=True,
+        )
+
+    # 1. Clipped far strike (120) has OI=0 + vol>0; visible strike (100) has real OI>0.
+    clipped_fb_chain = _chain(
+        [
+            _c("C100_0", 100.0, oi=300, vol=50, gex=600.0),
+            _c("C120_0", 120.0, oi=0, vol=400, gex=0.0),
+        ],
+        spot=100.0,
+    )
+    scan_calls = {"n": 0}
+    orig_scan = contour_adapter._scan_raw_oi_vol
+
+    def _counted_scan(contracts):
+        scan_calls["n"] += 1
+        return orig_scan(contracts)
+
+    monkeypatch.setattr(contour_adapter, "_scan_raw_oi_vol", _counted_scan)
+    m_vis = contour_adapter.matrix_from_chain(clipped_fb_chain, positions="oi_vol", range_pct=5.0)
+    assert scan_calls["n"] == 1
+    assert m_vis["strikes"] == [100.0]
+    assert m_vis["aggregation"]["volume_fallback_cells"] == 1
+    assert m_vis["aggregation"]["visible_volume_fallback_cells"] == 0
+    assert m_vis["cell_vol_fallback"] == [[False]]
+
+    # 2. Before market open (allow_volume=False): never applies with_volume() or Vol fallback flags.
+    zero_oi_chain = _chain([_c("C100_0", 100.0, oi=0, vol=500, gex=0.0)], spot=100.0)
+    m_pre = contour_adapter.matrix_from_chain(
+        zero_oi_chain, positions="oi_vol", range_pct=5.0, allow_volume=False
+    )
+    assert m_pre["aggregation"]["oi_all_zero"] is True
+    assert m_pre["aggregation"]["volume_fallback"] is False
+    assert m_pre["aggregation"]["volume_fallback_cells"] == 0
+    assert m_pre["aggregation"]["visible_volume_fallback_cells"] == 0
+    assert m_pre["cell_vol_fallback"] == [[False]]
+    assert m_pre["cells"] == [[pytest.approx(0.0)]]
+    assert any("Before market open" in w for w in m_pre["aggregation"]["warnings"])
+
+    # 3. matrix_for_ticker aligns with heatmap.before_open.
+    monkeypatch.setattr(contour_adapter, "_allow_volume_now", lambda: False)
+    monkeypatch.setattr(service, "cached_chain", lambda _ticker: (zero_oi_chain, None, False))
+    m_live_pre = contour_adapter.matrix_for_ticker("SPY", positions="oi_vol", range_pct=5.0)
+    assert m_live_pre["aggregation"]["volume_fallback"] is False
+    assert m_live_pre["aggregation"]["visible_volume_fallback_cells"] == 0
+    assert m_live_pre["cell_vol_fallback"] == [[False]]

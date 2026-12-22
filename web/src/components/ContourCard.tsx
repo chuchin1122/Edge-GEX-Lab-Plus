@@ -62,6 +62,8 @@ export default function ContourCard({
   const isFixture = Boolean(d?.aggregation?.warnings?.includes("Synthetic fixture"));
   const isVolFallback = Boolean(d?.aggregation?.volume_fallback);
   const isOiZeroSource = Boolean(!isVolFallback && d?.positions === "oi" && d?.aggregation?.oi_all_zero);
+  const fallbackCellCount = d?.aggregation?.volume_fallback_cells ?? 0;
+  const hasPartialVolFallback = Boolean(!isVolFallback && fallbackCellCount > 0);
   const wall = d?.key_levels?.dominant_wall ?? null;
   const unit = d?.unit ?? "usd_per_1pct_move";
   const posText = positionNote(d?.formation_position);
@@ -121,6 +123,14 @@ export default function ContourCard({
                     title="Source reported zero overnight open interest (OI=0) across valid contracts (common pre-open/off-hours for index options)."
                   >
                     OI=0 (source)
+                  </span>
+                )}
+                {hasPartialVolFallback && (
+                  <span
+                    className="ct-badge warn"
+                    title={`${fallbackCellCount} strike/expiry cell${fallbackCellCount === 1 ? "" : "s"} had OI=0 and used today's trading volume fallback instead of overnight OI.`}
+                  >
+                    {fallbackCellCount} OI=0 · Vol fallback cell{fallbackCellCount === 1 ? "" : "s"}
                   </span>
                 )}
                 {isFixture && <span className="ct-badge demo">Demo / Synthetic fixture</span>}

@@ -90,12 +90,13 @@
 }
 
 .cm-pill {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  height: 16px;
+  height: 15px;
   font: 700 9.5px/1 var(--mono);
-  padding: 0 5px;
+  padding: 0 4px;
   border-radius: 3px;
   background: rgba(11, 7, 30, 0.88);
   font-variant-numeric: tabular-nums;
@@ -186,7 +187,7 @@
 }
 
 .cm-box td.cm-td-selected {
-  box-shadow: inset 1px 0 0 rgba(47, 230, 255, 0.4), inset -1px 0 0 rgba(47, 230, 255, 0.4);
+  box-shadow: inset 1px 0 0 rgba(47, 230, 255, 0.55), inset -1px 0 0 rgba(47, 230, 255, 0.55);
 }
 
 .cm-box th.k,
@@ -207,8 +208,8 @@
 }
 
 .cm-box td {
-  height: 22px;
-  padding: 2px 6px;
+  height: 24px;
+  padding: 3px 6px;
   text-align: right;
   color: #e8e6ee;
   border-bottom: 1px solid #130f19;
@@ -234,15 +235,21 @@
   font-weight: 700;
 }
 
+.cm-box td.cm-td-selected.cm-ext-abs,
+.cm-box td.cm-td-selected.cm-ext-pos {
+  outline-offset: -3px;
+}
+
 .cm-box td.cm-vol-fb {
   position: relative;
+  padding-right: 12px;
 }
 
 .cm-box td.cm-vol-fb::after {
   content: "";
   position: absolute;
-  top: 2px;
-  right: 2px;
+  top: 3px;
+  right: 3px;
   width: 4px;
   height: 4px;
   border-radius: 50%;
@@ -253,8 +260,19 @@
 
 .cm-box td.cm-ext-abs.cm-vol-fb::after,
 .cm-box td.cm-ext-pos.cm-vol-fb::after {
-  top: 3px;
-  right: 3px;
+  top: 4px;
+  right: 4px;
+}
+
+.cm-box td.cm-td-selected.cm-ext-abs.cm-vol-fb,
+.cm-box td.cm-td-selected.cm-ext-pos.cm-vol-fb {
+  padding-right: 13px;
+}
+
+.cm-box td.cm-td-selected.cm-ext-abs.cm-vol-fb::after,
+.cm-box td.cm-td-selected.cm-ext-pos.cm-vol-fb::after {
+  top: 5px;
+  right: 5px;
 }
 
 .cm-box td.cm-missing {
@@ -282,6 +300,9 @@
   font: 11px/1.4 "JetBrains Mono", ui-monospace, monospace;
   padding: 5px 8px;
   white-space: nowrap;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+  text-overflow: ellipsis;
   border-radius: var(--r-s);
 }
 

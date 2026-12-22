@@ -841,6 +841,7 @@ export interface ContourView {
     oi_all_zero?: boolean;
     volume_fallback?: boolean;
     volume_fallback_cells?: number;
+    visible_volume_fallback_cells?: number;
   };
 }
 
@@ -890,6 +891,7 @@ export interface ContourMatrixData {
     oi_all_zero?: boolean;
     volume_fallback?: boolean;
     volume_fallback_cells?: number;
+    visible_volume_fallback_cells?: number;
   };
 }
 
@@ -920,6 +922,7 @@ export interface ContourEvolution {
   baseline_mode: ContourBaseline;
   range_pct: number;
   expiry?: string;
+  session_date?: string;
   source: string;
   unit?: string;
   pct_basis?: "magnitude_abs" | string;
