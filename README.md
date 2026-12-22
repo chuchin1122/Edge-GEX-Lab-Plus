@@ -1,3 +1,12 @@
+> **Edge-GEX-Lab-Plus（增强版 / Fork）**
+> 本仓库基于 [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) 进行二次开发，原版引擎与默认视图保持不变，新增以下只读分析与可视化增强：
+> - **Nightwatch Contour 适配层**：新增 `/api/contour` 与侧栏可折叠 `ContourCard`。
+> - **Strike × Expiry Magma 矩阵**：Board 面板新增 `Classic / Matrix` 切换（持久化至 `localStorage`），采用 `Magma` 单调色阶、紧凑数值与极值高亮。
+> - **同日盘中演化追踪**：新增 `/api/contour/evolution`，基于真实 live `.npz` 快照展示 `Δnet_gex` 与行级稀疏 `Δ%` 胶囊（demo / 单帧自动降级）。
+> - **当前数据边界**：本地链缓存限于短期（0–7 DTE），暂不包含 VEX / Vanna。
+
+---
+
 # Edge GEX Lab
 
 [![CI](https://github.com/simonro/Edge-GEX-Lab/actions/workflows/ci.yml/badge.svg)](https://github.com/simonro/Edge-GEX-Lab/actions/workflows/ci.yml)
