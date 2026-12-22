@@ -810,3 +810,72 @@ export interface HeatMap {
     coverage_min: number;
   };
 }
+
+// GET /api/contour: read-only structural annotation (no structural_score, no trade advice).
+export interface ContourLevel {
+  strike: number;
+  net_gex: number;
+  position: "above" | "below" | "at_spot" | string;
+}
+
+export interface ContourView {
+  available: boolean;
+  ticker: string;
+  positions: HeatPositions;
+  source: string;
+  reason?: string;
+  message?: string;
+  formation?: string;
+  formation_position?: string | null;
+  key_levels?: {
+    dominant_wall: ContourLevel | null;
+  };
+  freshness?: "fresh" | "stale" | "unknown" | string;
+  stale?: boolean;
+  unit?: string;
+  aggregation?: {
+    warnings?: string[];
+  };
+}
+
+// GET /api/contour/matrix: read-only strike x expiry net GEX matrix (same aggregation as /api/contour).
+export interface ContourMatrixData {
+  available: boolean;
+  ticker: string;
+  positions: HeatPositions;
+  source: string;
+  reason?: string;
+  message?: string;
+  session_date_et?: string;
+  generated_at?: string | null;
+  spot?: number;
+  freshness?: "fresh" | "stale" | "unknown" | string;
+  stale?: boolean;
+  feed?: FeedKind | string;
+  unit?: string;
+  range_pct?: number;
+  coverage_window?: {
+    min_expiry: string | null;
+    max_expiry: string | null;
+    expiry_count: number;
+    min_dte: number | null;
+    max_dte: number | null;
+    clipped_strikes: number;
+  };
+  expirations?: string[];
+  strikes?: number[];
+  cells?: (number | null)[][];
+  row_totals?: (number | null)[];
+  max_abs_cell?: number;
+  max_abs_row_total?: number;
+  aggregation?: {
+    total_contracts?: number;
+    valid_contracts?: number;
+    skipped_invalid_contracts?: number;
+    duplicate_contracts?: number;
+    cell_count?: number;
+    merged_contracts?: number;
+    skip_reasons?: Record<string, number>;
+    warnings?: string[];
+  };
+}

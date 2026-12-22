@@ -1,0 +1,105 @@
+.contour-card {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.contour-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.contour-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ct-toggle {
+  background: none;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  color: var(--muted);
+  font: 600 10px/1 var(--mono);
+  letter-spacing: 0.06em;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.ct-toggle:hover {
+  color: var(--text);
+}
+
+.contour-body {
+  display: grid;
+  gap: 8px;
+}
+
+.ct-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ct-badge {
+  font: 600 10px/1.2 var(--mono);
+  color: var(--muted);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-s);
+  padding: 3px 6px;
+  white-space: nowrap;
+}
+
+.ct-badge.ok {
+  color: var(--green);
+  border-color: var(--green-dim);
+}
+
+.ct-badge.warn {
+  color: var(--amber, #c9a25e);
+  border-color: rgba(201, 162, 94, 0.45);
+}
+
+.ct-badge.demo {
+  color: var(--purple-1, #b794f4);
+  border-color: rgba(183, 148, 244, 0.45);
+}
+
+.ct-grid {
+  display: grid;
+  gap: 6px;
+}
+
+.ct-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  background: var(--surface-2);
+  border-radius: var(--r-s);
+}
+
+.ct-label {
+  font: 500 11px/1.2 var(--mono);
+  color: var(--muted);
+}
+
+.ct-value {
+  font: 600 12px/1.2 var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.ct-unit,
+.ct-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.ct-note.warn {
+  color: var(--amber, #c9a25e);
+}

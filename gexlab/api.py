@@ -185,6 +185,85 @@ def tos_script(ticker: str, target: str = Query("index", pattern="^(index|future
         raise _vendor_error(e)
 
 
+@app.get("/api/contour")
+def contour_view(ticker: str, positions: str = Query("oi", pattern="^(oi|oi_vol)$")):
+    """Read-only structural annotation via nightwatch-contour (no structural_score, no trade advice)."""
+    t = _ticker(ticker)
+    try:
+        from gexlab import contour_adapter
+        result = contour_adapter.analyze_ticker(t, positions=positions, include_score=False)
+        result.pop("structural_score", None)   # never expose structural_score on this endpoint
+        return {"available": True, **result}
+    except ImportError as e:
+        return {
+            "available": False,
+            "ticker": t,
+            "positions": positions,
+            "source": "nightwatch-contour",
+            "reason": "unavailable",
+            "message": str(e),
+        }
+    except SourceError as e:
+        if e.status == 404:
+            raise HTTPException(404, str(e))
+        return {
+            "available": False,
+            "ticker": t,
+            "positions": positions,
+            "source": "nightwatch-contour",
+            "reason": "source_error",
+            "message": str(e),
+        }
+    except Exception as e:  # noqa: BLE001 - optional annotation must never break core API
+        log.warning("contour analysis failed for %s: %s", t, e)
+        return {
+            "available": False,
+            "ticker": t,
+            "positions": positions,
+            "source": "nightwatch-contour",
+            "reason": "analysis_error",
+            "message": str(e),
+        }
+
+
+@app.get("/api/contour/matrix")
+def contour_matrix(
+    ticker: str,
+    positions: str = Query("oi", pattern="^(oi|oi_vol)$"),
+    range: float = Query(5.0, gt=0, le=10),  # noqa: A002 (query name matches /api/heatmap)
+):
+    """Read-only strike x expiry net GEX matrix built from the same contour_adapter aggregation."""
+    t = _ticker(ticker)
+    try:
+        from gexlab import contour_adapter
+        result = contour_adapter.matrix_for_ticker(t, positions=positions, range_pct=range)
+        result.pop("structural_score", None)
+        return {"available": True, **result}
+    except SourceError as e:
+        if e.status == 404:
+            raise HTTPException(404, str(e))
+        return {
+            "available": False,
+            "ticker": t,
+            "positions": positions,
+            "range_pct": range,
+            "source": "nightwatch-contour",
+            "reason": "source_error",
+            "message": str(e),
+        }
+    except Exception as e:  # noqa: BLE001 - optional matrix must never break core API
+        log.warning("contour matrix failed for %s: %s", t, e)
+        return {
+            "available": False,
+            "ticker": t,
+            "positions": positions,
+            "range_pct": range,
+            "source": "nightwatch-contour",
+            "reason": "matrix_error",
+            "message": str(e),
+        }
+
+
 try:   # trade guidance (gexlab/guidance); optional, must never take down the core API
     from gexlab.guidance.api import router as _guidance_router
     app.include_router(_guidance_router)

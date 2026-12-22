@@ -1,0 +1,399 @@
+"""Offline adapter for the external `nightwatch-contour` analysis library.
+
+This module maps an Edge GEX Lab `Chain` onto the snapshot shape expected by
+`nightwatch_contour.analyze_heatmap`, without copying Contour code into this
+repository and without making any network calls.
+
+Conventions & notes:
+- Edge GEX Lab expresses signed dealer GEX in dollars per 1% underlying move
+  (call +, put -). Contour's formation, key-level, path, and score logic is
+  scale-invariant and depends only on signs and relative magnitudes.
+- Contour overwrites duplicate `(strike, expiration)` entries (last cell wins),
+  so this adapter ALWAYS sums signed `c.gex` across call/put pairs and multiple
+  roots (e.g. SPX AM / SPXW PM) sharing the same `(strike, expiry)` cell.
+- Duplicate contract symbols (`c.symbol`) inside `chain.contracts` are skipped
+  after the first valid occurrence and counted in `aggregation`.
+- Output describes heatmap structure only; it is not a trading signal or
+  investment advice.
+"""
+from __future__ import annotations
+
+import math
+from collections import Counter, defaultdict
+from datetime import date, datetime, timezone
+from typing import Any
+
+from gexlab.engine.calendar import NY, iso_z
+from gexlab.models import Chain, Contract
+
+SOURCE_NAME = "nightwatch-contour"
+GEX_UNIT = "usd_per_1pct_move"
+VALID_POSITIONS = ("oi", "oi_vol")
+
+
+def _load_contour():
+    """Import Contour entry points lazily so the rest of Edge GEX Lab stays decoupled."""
+    try:
+        from nightwatch_contour import analyze_heatmap, assess_structure
+    except ImportError as exc:
+        raise ImportError(
+            "nightwatch-contour is not installed in this Python environment. "
+            "Install it from the sibling repo with `pip install -e ../nightwatch-contour` "
+            "or add `../nightwatch-contour/src` to PYTHONPATH."
+        ) from exc
+    return analyze_heatmap, assess_structure
+
+
+def _is_positive_finite(value: Any) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
+def _build_snapshot(
+    chain: Chain,
+    *,
+    positions: str = "oi",
+    data_freshness_seconds: float | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    if positions not in VALID_POSITIONS:
+        raise ValueError(f"positions must be one of {', '.join(VALID_POSITIONS)}")
+
+    spot = chain.spot.price if chain.spot is not None else None
+    if not _is_positive_finite(spot):
+        raise ValueError("chain.spot.price must be a positive finite number.")
+
+    valuation = chain.valuation
+    if valuation is None or valuation.tzinfo is None:
+        raise ValueError("chain valuation timestamp must be timezone-aware.")
+
+    contracts: list[Contract] = chain.contracts or []
+    warnings: list[str] = list(chain.warnings or [])
+
+    if positions == "oi_vol":
+        has_volume = any(c.valid and (c.volume or 0) > 0 for c in contracts)
+        if has_volume:
+            from gexlab import service
+
+            contracts = service.with_volume(contracts, float(spot))
+        else:
+            warnings.append(
+                "No contract volume available for oi_vol; falling back to open-interest GEX."
+            )
+
+    totals: dict[tuple[float, str], float] = defaultdict(float)
+    seen_valid_symbols: set[str] = set()
+    skip_reasons: Counter[str] = Counter()
+
+    total_contracts = len(contracts)
+    valid_contracts = 0
+    skipped_invalid = 0
+    duplicate_contracts = 0
+
+    for c in contracts:
+        if not c.valid:
+            skipped_invalid += 1
+            skip_reasons[c.invalid_reason or "invalid"] += 1
+            continue
+        if c.gex is None or isinstance(c.gex, bool) or not math.isfinite(c.gex):
+            skipped_invalid += 1
+            skip_reasons["invalid_gex"] += 1
+            continue
+        if not _is_positive_finite(c.strike):
+            skipped_invalid += 1
+            skip_reasons["invalid_strike"] += 1
+            continue
+        if not isinstance(c.expiry, date):
+            skipped_invalid += 1
+            skip_reasons["invalid_expiry"] += 1
+            continue
+
+        symbol = (c.symbol or "").strip()
+        if symbol:
+            if symbol in seen_valid_symbols:
+                duplicate_contracts += 1
+                continue
+            seen_valid_symbols.add(symbol)
+
+        key = (float(c.strike), c.expiry.isoformat())
+        totals[key] += float(c.gex)
+        valid_contracts += 1
+
+    cells = [
+        {"strike_usd": strike, "expiration": expiry, "net_dealer_gex_usd": net}
+        for (strike, expiry), net in sorted(totals.items(), key=lambda item: (item[0][1], item[0][0]))
+    ]
+
+    snapshot: dict[str, Any] = {
+        "data": {
+            "ticker": chain.ticker,
+            "session_date_et": valuation.astimezone(NY).date().isoformat(),
+            "generated_at": iso_z(valuation),
+            "spot_usd": float(spot),
+            "cells": cells,
+        }
+    }
+
+    if data_freshness_seconds is not None:
+        if (
+            isinstance(data_freshness_seconds, bool)
+            or not math.isfinite(data_freshness_seconds)
+            or data_freshness_seconds < 0
+        ):
+            raise ValueError("data_freshness_seconds must be a non-negative finite number.")
+        snapshot["_meta"] = {"data_freshness_seconds": float(data_freshness_seconds)}
+
+    stats: dict[str, Any] = {
+        "total_contracts": total_contracts,
+        "valid_contracts": valid_contracts,
+        "skipped_invalid_contracts": skipped_invalid,
+        "duplicate_contracts": duplicate_contracts,
+        "cell_count": len(cells),
+        "merged_contracts": valid_contracts - len(cells),
+        "skip_reasons": dict(sorted(skip_reasons.items())),
+        "warnings": warnings,
+    }
+    return snapshot, stats
+
+
+def chain_to_snapshot(
+    chain: Chain,
+    *,
+    positions: str = "oi",
+    data_freshness_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Convert an Edge GEX Lab `Chain` into a Contour snapshot dict."""
+    snapshot, _ = _build_snapshot(
+        chain,
+        positions=positions,
+        data_freshness_seconds=data_freshness_seconds,
+    )
+    return snapshot
+
+
+def _jsonify(value: Any) -> Any:
+    if isinstance(value, tuple):
+        return [_jsonify(item) for item in value]
+    if isinstance(value, list):
+        return [_jsonify(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _jsonify(v) for k, v in value.items()}
+    return value
+
+
+def analyze_chain(
+    chain: Chain,
+    *,
+    direction: str | None = None,
+    strike: float | None = None,
+    expiration: str | date | None = None,
+    include_score: bool = False,
+    positions: str = "oi",
+    data_freshness_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Run offline Contour analysis on a finalized Edge GEX Lab `Chain`.
+
+    `include_score` defaults to False; Contour notes its structural score is
+    rule-based with backtest overfitting risk and is intended for research only.
+    """
+    analyze_heatmap, assess_structure = _load_contour()
+    snapshot, stats = _build_snapshot(
+        chain,
+        positions=positions,
+        data_freshness_seconds=data_freshness_seconds,
+    )
+    analysis = analyze_heatmap(
+        snapshot,
+        direction=direction,
+        strike=strike,
+        expiration=expiration,
+    )
+
+    payload = _jsonify(analysis.to_dict())
+    if include_score:
+        assessment = assess_structure(analysis)
+        payload["structural_score"] = assessment.to_dict() if assessment else None
+
+    payload.update(
+        {
+            "source": SOURCE_NAME,
+            "positions": positions,
+            "feed": chain.feed,
+            "unit": GEX_UNIT,
+            "aggregation": stats,
+        }
+    )
+    return payload
+
+
+def analyze_ticker(
+    ticker: str,
+    *,
+    direction: str | None = None,
+    strike: float | None = None,
+    expiration: str | date | None = None,
+    include_score: bool = False,
+    positions: str = "oi",
+) -> dict[str, Any]:
+    """Analyze a ticker using Edge GEX Lab's cached chain."""
+    from gexlab import service
+
+    chain, _slot, stale = service.cached_chain(ticker)
+    result = analyze_chain(
+        chain,
+        direction=direction,
+        strike=strike,
+        expiration=expiration,
+        include_score=include_score,
+        positions=positions,
+    )
+    result["stale"] = stale
+    return result
+
+
+def _compute_freshness(metadata: dict[str, Any] | None, generated_at: str | None) -> str:
+    """Match Contour's 900s freshness classification without requiring Contour to be imported."""
+    age: float | None = None
+    if isinstance(metadata, dict):
+        raw = metadata.get("data_freshness_seconds")
+        if isinstance(raw, (int, float)) and not isinstance(raw, bool) and math.isfinite(raw):
+            age = float(raw)
+    if age is None and generated_at:
+        try:
+            stamp = datetime.fromisoformat(generated_at.replace("Z", "+00:00"))
+        except ValueError:
+            return "unknown"
+        if stamp.tzinfo is not None:
+            age = (datetime.now(timezone.utc) - stamp).total_seconds()
+    if age is None or age < 0:
+        return "unknown"
+    return "fresh" if age <= 900 else "stale"
+
+
+def matrix_from_chain(
+    chain: Chain,
+    *,
+    positions: str = "oi",
+    range_pct: float = 5.0,
+    data_freshness_seconds: float | None = None,
+) -> dict[str, Any]:
+    """Build a read-only strike x expiry net GEX matrix from `_build_snapshot()`.
+
+    Missing `(strike, expiry)` entries are encoded as `None` (JSON `null`), never `0`.
+    `coverage_window` reports the actual expirations and DTE span present in the chain.
+    """
+    if (
+        isinstance(range_pct, bool)
+        or not math.isfinite(range_pct)
+        or range_pct <= 0
+        or range_pct > 10
+    ):
+        raise ValueError("range_pct must be > 0 and <= 10.")
+
+    snapshot, stats = _build_snapshot(
+        chain,
+        positions=positions,
+        data_freshness_seconds=data_freshness_seconds,
+    )
+    data = snapshot["data"]
+    spot = float(data["spot_usd"])
+    session_str = str(data["session_date_et"])
+    session_date = date.fromisoformat(session_str)
+    generated_at = data.get("generated_at")
+    raw_cells = data["cells"]
+
+    grid: dict[tuple[float, str], float] = {}
+    all_strikes: set[float] = set()
+    all_expiries: set[str] = set()
+    for cell in raw_cells:
+        k = float(cell["strike_usd"])
+        exp = str(cell["expiration"])
+        grid[(k, exp)] = float(cell["net_dealer_gex_usd"])
+        all_strikes.add(k)
+        all_expiries.add(exp)
+
+    expirations = sorted(all_expiries)
+    lo = spot * (1.0 - range_pct / 100.0)
+    hi = spot * (1.0 + range_pct / 100.0)
+    strikes = sorted((k for k in all_strikes if lo <= k <= hi), reverse=True)
+    clipped_strikes = len(all_strikes) - len(strikes)
+
+    cells: list[list[float | None]] = []
+    row_totals: list[float | None] = []
+    max_abs_cell = 0.0
+    max_abs_row_total = 0.0
+
+    for k in strikes:
+        row: list[float | None] = []
+        total = 0.0
+        has_any = False
+        for exp in expirations:
+            val = grid.get((k, exp))
+            row.append(val)
+            if val is not None:
+                has_any = True
+                total += val
+                if abs(val) > max_abs_cell:
+                    max_abs_cell = abs(val)
+        cells.append(row)
+        if has_any:
+            row_totals.append(total)
+            if abs(total) > max_abs_row_total:
+                max_abs_row_total = abs(total)
+        else:
+            row_totals.append(None)
+
+    if expirations:
+        min_exp = expirations[0]
+        max_exp = expirations[-1]
+        min_dte = (date.fromisoformat(min_exp) - session_date).days
+        max_dte = (date.fromisoformat(max_exp) - session_date).days
+    else:
+        min_exp = max_exp = None
+        min_dte = max_dte = None
+
+    return {
+        "ticker": data["ticker"],
+        "session_date_et": session_str,
+        "generated_at": generated_at,
+        "spot": spot,
+        "freshness": _compute_freshness(snapshot.get("_meta"), generated_at),
+        "source": SOURCE_NAME,
+        "positions": positions,
+        "feed": chain.feed,
+        "unit": GEX_UNIT,
+        "range_pct": float(range_pct),
+        "coverage_window": {
+            "min_expiry": min_exp,
+            "max_expiry": max_exp,
+            "expiry_count": len(expirations),
+            "min_dte": min_dte,
+            "max_dte": max_dte,
+            "clipped_strikes": clipped_strikes,
+        },
+        "expirations": expirations,
+        "strikes": strikes,
+        "cells": cells,
+        "row_totals": row_totals,
+        "max_abs_cell": max_abs_cell,
+        "max_abs_row_total": max_abs_row_total,
+        "aggregation": stats,
+    }
+
+
+def matrix_for_ticker(
+    ticker: str,
+    *,
+    positions: str = "oi",
+    range_pct: float = 5.0,
+) -> dict[str, Any]:
+    """Build a strike x expiry net GEX matrix using Edge GEX Lab's cached chain."""
+    from gexlab import service
+
+    chain, _slot, stale = service.cached_chain(ticker)
+    result = matrix_from_chain(chain, positions=positions, range_pct=range_pct)
+    result["stale"] = stale
+    return result

@@ -8,7 +8,18 @@ const isoNy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", y
 const nyClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, useMeasure } from "../lib/hooks";
+import ContourMatrix from "./ContourMatrix";
 import "./HeatViews.css";
+
+type BoardMode = "classic" | "matrix";
+const BOARD_MODE_KEY = "gexlab.boardMode";
+function readBoardMode(): BoardMode {
+  try {
+    return window.localStorage.getItem(BOARD_MODE_KEY) === "matrix" ? "matrix" : "classic";
+  } catch {
+    return "classic";
+  }
+}
 
 const COL = {
   green: [120, 210, 2] as const,
@@ -873,6 +884,15 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
   signedMode: boolean;
 }) {
   const [tf, setTfState] = useState<number>(readTimeframe);
+  const [boardMode, setBoardModeState] = useState<BoardMode>(readBoardMode);
+  const setBoardMode = (m: BoardMode) => {
+    setBoardModeState(m);
+    try {
+      window.localStorage.setItem(BOARD_MODE_KEY, m);
+    } catch {
+      /* ignore */
+    }
+  };
   const setTf = (v: number) => {
     setTfState(v);
     try {
@@ -882,7 +902,7 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
     }
   };
   const ek = expiries.join(",");
-  const res = useAsync<HeatMap>(() => api.heatmap(ticker, view, positions, expiries, rangePct), [ticker, view, positions, ek, rangePct, refreshKey], expiries.length > 0);
+  const res = useAsync<HeatMap>(() => api.heatmap(ticker, view, positions, expiries, rangePct), [ticker, view, positions, ek, rangePct, refreshKey], expiries.length > 0 && !(view === "board" && boardMode === "matrix"));
   const d = res.data && res.data.ticker === ticker && res.data.view === view && res.data.range_pct === rangePct && res.data.positions === positions ? res.data : null;
   const bodyH = Math.max(380, height - 34);
   const s = d?.session;
@@ -891,6 +911,16 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
     <div className="heat-panel">
       <div className="heat-bar">
         <PositionsSwitch positions={positions} setPositions={setPositions} />
+        {view === "board" && (
+          <div className="seg" role="group" aria-label="Board layout">
+            <button type="button" aria-pressed={boardMode === "classic"} onClick={() => setBoardMode("classic")}>
+              Classic
+            </button>
+            <button type="button" aria-pressed={boardMode === "matrix"} onClick={() => setBoardMode("matrix")}>
+              Matrix
+            </button>
+          </div>
+        )}
         {view !== "board" && (
           <div className="seg" role="group" aria-label="Candle size">
             {TIMEFRAMES.map((o) => (
@@ -920,7 +950,9 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
         )}
         {res.loading && <span className="muted">Loading…</span>}
       </div>
-      {res.error && !d ? (
+      {view === "board" && boardMode === "matrix" ? (
+        <ContourMatrix ticker={ticker} positions={positions} rangePct={rangePct} fut={fut} height={bodyH} refreshKey={refreshKey} />
+      ) : res.error && !d ? (
         <Empty text={`Could not load this view: ${res.error.message}`} height={bodyH} />
       ) : !d ? (
         <div className="heat-empty" style={{ height: bodyH }} />
@@ -939,7 +971,7 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
         </p>
         {d && positions === "oi_vol" && !d.volume_available && <p className="warn">No volume for today yet (before the open, or this source sends none), so the view shows open interest.</p>}
         {!signedMode && <p>Heat views are always signed (calls +, puts -). The unsigned switch applies to the Map tab only.</p>}
-        {view === "board" && (
+        {view === "board" && boardMode === "classic" && (
           <p>
             <b>Walls:</b> the strike with the most call GEX (call wall) or put GEX (put wall) in the expiries selected above, the same as the Map. Cells show calls minus puts, so a call wall can sit on a negative row when the puts there are bigger. Hover a cell for the split.
           </p>

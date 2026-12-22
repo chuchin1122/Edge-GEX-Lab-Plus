@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import { api } from "../api/client";
 import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDrift } from "../api/types";
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
+import ContourCard from "../components/ContourCard";
 import GuidancePanel from "../components/GuidancePanel";
 import { HeatPanel, POS_NOTE, PositionsSwitch, VIEW_OPTIONS, readView, storeView, usePositions, type MapView } from "../components/HeatViews";
 import { Drawer, ErrorState, Icon, Lead, Panel, Seg, Skeleton, usePresent, useTopMeta } from "../components/ui";
@@ -716,6 +717,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
               </span>
             </button>
             <GuidancePanel ticker={ticker} expiries={selKey} signed={signedMode} asOf={m?.as_of ?? null} range={rangePct} fut={conv} exact={exact} />
+            {view === "board" && <ContourCard ticker={ticker} positions={positions} refreshKey={m?.as_of ?? null} />}
           </div>
         </div>
       )}

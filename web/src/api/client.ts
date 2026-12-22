@@ -1,4 +1,6 @@
 import type {
+  ContourMatrixData,
+  ContourView,
   DataSources,
   CaptureRow,
   Expirations,
@@ -94,4 +96,8 @@ export const api = {
   tos: (ticker: string, target: "index" | "futures") => http<TosScript>(`/api/tos?${q({ ticker, target })}`),
   heatmap: (ticker: string, view: HeatView, positions: HeatPositions, expiries: string[], range: number) =>
     http<HeatMap>(`/api/heatmap?${q({ ticker, view, positions, expiries: expiries.join(","), range })}`),
+  contour: (ticker: string, positions: HeatPositions = "oi") =>
+    http<ContourView>(`/api/contour?${q({ ticker, positions })}`),
+  contourMatrix: (ticker: string, positions: HeatPositions = "oi", range = 5) =>
+    http<ContourMatrixData>(`/api/contour/matrix?${q({ ticker, positions, range })}`),
 };
