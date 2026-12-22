@@ -67,6 +67,11 @@
   border-color: var(--line-2, #2a2235);
 }
 
+.cm-badge.scope {
+  color: #2fe6ff;
+  border-color: rgba(47, 230, 255, 0.45);
+}
+
 .cm-delta-col {
   border-left: 1px solid var(--line-2, #2a2235);
   text-align: center !important;
@@ -163,6 +168,19 @@
   display: block;
   color: var(--muted-2, #5c5966);
   font-size: 10px;
+}
+
+.cm-box th.cm-th-selected {
+  color: #2fe6ff;
+  box-shadow: inset 0 -2px 0 #2fe6ff;
+}
+
+.cm-box th.cm-th-selected small {
+  color: rgba(47, 230, 255, 0.85);
+}
+
+.cm-box td.cm-td-selected {
+  box-shadow: inset 1px 0 0 rgba(47, 230, 255, 0.4), inset -1px 0 0 rgba(47, 230, 255, 0.4);
 }
 
 .cm-box th.k,

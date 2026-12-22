@@ -951,7 +951,15 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
         {res.loading && <span className="muted">Loading…</span>}
       </div>
       {view === "board" && boardMode === "matrix" ? (
-        <ContourMatrix ticker={ticker} positions={positions} rangePct={rangePct} fut={fut} height={bodyH} refreshKey={refreshKey} />
+        <ContourMatrix
+          ticker={ticker}
+          positions={positions}
+          rangePct={rangePct}
+          selectedExpiries={expiries}
+          fut={fut}
+          height={bodyH}
+          refreshKey={refreshKey}
+        />
       ) : res.error && !d ? (
         <Empty text={`Could not load this view: ${res.error.message}`} height={bodyH} />
       ) : !d ? (

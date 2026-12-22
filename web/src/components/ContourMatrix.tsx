@@ -113,6 +113,7 @@ export default function ContourMatrix({
   ticker,
   positions,
   rangePct,
+  selectedExpiries = [],
   fut,
   height,
   refreshKey,
@@ -120,6 +121,7 @@ export default function ContourMatrix({
   ticker: string;
   positions: HeatPositions;
   rangePct: number;
+  selectedExpiries?: string[];
   fut?: FutConv | null;
   height: number;
   refreshKey: string | null;
@@ -188,6 +190,21 @@ export default function ContourMatrix({
   const spotIdx = spot !== undefined ? strikes.findIndex((k) => k <= spot) : -1;
   const spotOutOfRange =
     spot !== undefined && strikes.length > 0 && (spot > strikes[0] || spot < strikes[strikes.length - 1]);
+  const selectedSet = useMemo(() => new Set(selectedExpiries), [selectedExpiries]);
+  const matchedSelected = useMemo(
+    () => expirations.filter((exp) => selectedSet.has(exp)),
+    [expirations, selectedSet],
+  );
+  const isSubsetSelection = matchedSelected.length > 0 && matchedSelected.length < expirations.length;
+  const selectedScopeLabel = useMemo(() => {
+    if (!matchedSelected.length) return "";
+    if (matchedSelected.length === 1) {
+      const exp = matchedSelected[0];
+      const dte = dteLabel(exp, d?.session_date_et);
+      return `${exp.slice(5).replace("-", "/")}${dte ? ` ${dte}` : ""}`;
+    }
+    return `${matchedSelected.length} expiries`;
+  }, [matchedSelected, d?.session_date_et]);
 
   const stats = useMemo(() => {
     let minVal = Infinity;
@@ -370,8 +387,16 @@ export default function ContourMatrix({
         </span>
         {isFixture && <span className="cm-badge demo">Demo / Synthetic fixture</span>}
         {win?.min_expiry && win?.max_expiry && (
-          <span className="cm-meta">
-            Actual window: {win.min_expiry} to {win.max_expiry} ({win.min_dte === 0 ? "0DTE" : `+${win.min_dte}d`} to +{win.max_dte}d, {win.expiry_count} expiries)
+          <span className="cm-meta" title="Matrix always shows the full cached multi-expiry window; top EXPIRY selector does not filter out columns here.">
+            Matrix window: {win.min_expiry} to {win.max_expiry} ({win.min_dte === 0 ? "0DTE" : `+${win.min_dte}d`} to +{win.max_dte}d, {win.expiry_count} expiries)
+          </span>
+        )}
+        {isSubsetSelection && (
+          <span
+            className="cm-badge scope"
+            title="Top EXPIRY controls the Map/Levels/Classic wall scope. Matrix keeps all columns visible for side-by-side comparison and highlights the selected expiry column."
+          >
+            Top EXPIRY: {selectedScopeLabel} (highlight only)
           </span>
         )}
         {win && win.clipped_strikes > 0 && (
@@ -415,12 +440,19 @@ export default function ContourMatrix({
           <thead>
             <tr>
               <th className="k">Strike</th>
-              {expirations.map((exp) => (
-                <th key={exp}>
+              {expirations.map((exp) => {
+                const isSel = isSubsetSelection && selectedSet.has(exp);
+                return (
+                <th
+                  key={exp}
+                  className={isSel ? "cm-th-selected" : undefined}
+                  title={isSel ? `Selected in top EXPIRY selector (${exp}). Matrix keeps all columns visible.` : exp}
+                >
                   {new Date(`${exp}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "numeric", day: "numeric" })}
                   <small>{dteLabel(exp, d.session_date_et)}</small>
                 </th>
-              ))}
+                );
+              })}
               <th className="net">
                 Net<small>visible</small>
               </th>
@@ -440,11 +472,12 @@ export default function ContourMatrix({
                 </td>
                 {expirations.map((exp, j) => {
                   const v = cells[i]?.[j] ?? null;
+                  const selCls = isSubsetSelection && selectedSet.has(exp) ? "cm-td-selected" : "";
                   if (v === null) {
                     return (
                       <td
                         key={exp}
-                        className="cm-missing"
+                        className={`cm-missing ${selCls}`.trim()}
                         onMouseMove={(e) => onMove(e, k, exp, null, false, false)}
                       >
                         —
@@ -454,7 +487,7 @@ export default function ContourMatrix({
                   const isMaxAbs = stats.maxAbs > 0 && Math.abs(v) === stats.maxAbs;
                   const isMaxPos = stats.maxPos !== null && v === stats.maxPos;
                   const paint = cellPaint(v);
-                  const cls = isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : "";
+                  const cls = `${isMaxAbs ? "cm-ext-abs" : isMaxPos ? "cm-ext-pos" : ""} ${selCls}`.trim();
                   return (
                     <td
                       key={exp}
