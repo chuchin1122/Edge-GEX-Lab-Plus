@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ContourView, HeatPositions } from "../api/types";
 import { gex, strike } from "../lib/format";
-import { useAsync, useContourMotion, usePrefersReducedMotion } from "../lib/hooks";
+import { useAsync, usePrefersReducedMotion } from "../lib/hooks";
 import "./ContourCard.css";
 
 const FORMATION_DEFS: readonly { key: string; label: string; desc: string }[] = [
@@ -53,9 +53,8 @@ export default function ContourCard({
   refreshKey: string | null;
 }) {
   const [open, setOpen] = useState(true);
-  const [motionPref] = useContourMotion();
   const prefersReducedMotion = usePrefersReducedMotion();
-  const motionEnabled = motionPref && !prefersReducedMotion;
+  const motionEnabled = !prefersReducedMotion;
   const res = useAsync<ContourView>(
     () => api.contour(ticker, positions),
     [ticker, positions, refreshKey],

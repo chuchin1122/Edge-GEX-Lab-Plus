@@ -120,38 +120,3 @@ export function usePrefersReducedMotion(): boolean {
   }, []);
   return r;
 }
-
-const CONTOUR_MOTION_KEY = "gexlab.contourMotion";
-const CONTOUR_MOTION_EVENT = "gexlab:contour-motion";
-
-function readContourMotion(): boolean {
-  try {
-    return window.localStorage.getItem(CONTOUR_MOTION_KEY) !== "off";
-  } catch {
-    return true;
-  }
-}
-
-/** Shared one-click toggle for Contour refresh micro-motion (persisted in localStorage). */
-export function useContourMotion(): [boolean, (enabled: boolean) => void] {
-  const [enabled, setEnabledState] = useState<boolean>(readContourMotion);
-  useEffect(() => {
-    const onSync = () => setEnabledState(readContourMotion());
-    window.addEventListener(CONTOUR_MOTION_EVENT, onSync);
-    window.addEventListener("storage", onSync);
-    return () => {
-      window.removeEventListener(CONTOUR_MOTION_EVENT, onSync);
-      window.removeEventListener("storage", onSync);
-    };
-  }, []);
-  const setEnabled = useCallback((next: boolean) => {
-    setEnabledState(next);
-    try {
-      window.localStorage.setItem(CONTOUR_MOTION_KEY, next ? "on" : "off");
-    } catch {
-      /* ignore */
-    }
-    window.dispatchEvent(new Event(CONTOUR_MOTION_EVENT));
-  }, []);
-  return [enabled, setEnabled];
-}

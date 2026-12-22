@@ -72,26 +72,6 @@
   border-color: rgba(47, 230, 255, 0.45);
 }
 
-.cm-motion-btn {
-  background: none;
-  border: 1px solid var(--line-2, #2a2235);
-  border-radius: var(--r-s);
-  color: var(--muted);
-  font: 600 10px/1.2 var(--mono);
-  padding: 2px 6px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.cm-motion-btn[aria-pressed="true"] {
-  color: var(--text, #e8e6ee);
-  border-color: rgba(120, 210, 2, 0.4);
-}
-
-.cm-motion-btn:hover {
-  color: var(--text, #e8e6ee);
-}
-
 .cm-sync-dot {
   display: inline-block;
   width: 6px;

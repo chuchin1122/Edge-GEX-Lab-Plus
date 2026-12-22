@@ -9,7 +9,7 @@ import type {
 } from "../api/types";
 import { strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
-import { useAsync, useContourMotion, usePrefersReducedMotion } from "../lib/hooks";
+import { useAsync, usePrefersReducedMotion } from "../lib/hooks";
 import "./ContourMatrix.css";
 
 type ScaleMode = "magma" | "diverging";
@@ -140,9 +140,8 @@ export default function ContourMatrix({
 }) {
   const [scale, setScaleState] = useState<ScaleMode>(readScale);
   const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
-  const [motionPref, setMotionPref] = useContourMotion();
   const prefersReducedMotion = usePrefersReducedMotion();
-  const motionEnabled = motionPref && !prefersReducedMotion;
+  const motionEnabled = !prefersReducedMotion;
   const [pulsingCells, setPulsingCells] = useState<Record<string, PulseKind>>({});
   const prevFrameRef = useRef<{
     scope: string;
@@ -492,21 +491,6 @@ export default function ContourMatrix({
             </button>
           ))}
         </div>
-
-        <button
-          type="button"
-          className="cm-motion-btn"
-          aria-pressed={motionEnabled}
-          disabled={prefersReducedMotion}
-          onClick={() => setMotionPref(!motionPref)}
-          title={
-            prefersReducedMotion
-              ? "Disabled automatically because system prefers-reduced-motion is enabled."
-              : "Toggle subtle refresh color transitions and large-delta cell pulses."
-          }
-        >
-          Motion: {prefersReducedMotion ? "OS Off" : motionPref ? "On" : "Off"}
-        </button>
 
         <span
           className={`cm-sync-dot${isRefreshing ? " is-syncing" : ""}`}
