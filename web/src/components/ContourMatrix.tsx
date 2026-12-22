@@ -822,7 +822,7 @@ export default function ContourMatrix({
             {hover.evo && (
               <>
                 <div className="cm-tip-muted">
-                  0DTE 自身时序 Δ% (vs {evo?.baseline_mode ?? baseline}):{" "}
+                  0DTE self-series Δ% (vs {evo?.baseline_mode ?? baseline}):{" "}
                   {hover.evo.base_gex === null ? "missing" : compactGex(hover.evo.base_gex)} {"->"}{" "}
                   {hover.evo.now_gex === null ? "missing" : compactGex(hover.evo.now_gex)} ({hover.evo.status})
                 </div>
@@ -834,7 +834,7 @@ export default function ContourMatrix({
                 )}
                 {hover.evo.delta_pct_abs !== null && (
                   <div>
-                    0DTE 自身时序 Δ% (|magnitude|): {hover.evo.delta_pct_abs >= 0 ? "+" : ""}
+                    0DTE self-series Δ% (|magnitude|): {hover.evo.delta_pct_abs >= 0 ? "+" : ""}
                     {hover.evo.delta_pct_abs.toFixed(1)}%
                   </div>
                 )}
