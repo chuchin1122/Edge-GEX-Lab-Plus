@@ -879,3 +879,44 @@ export interface ContourMatrixData {
     warnings?: string[];
   };
 }
+
+// GET /api/contour/evolution: read-only intraday evolution from real live snapshots only.
+export type ContourBaseline = "5m" | "15m" | "30m" | "60m" | "first";
+export type ContourEvolutionStatus =
+  | "changed"
+  | "quiet"
+  | "flipped"
+  | "new"
+  | "gone"
+  | "small_base"
+  | "missing";
+
+export interface ContourEvolutionRow {
+  strike: number;
+  base_gex: number | null;
+  now_gex: number | null;
+  delta_gex: number | null;
+  delta_pct_abs: number | null;
+  status: ContourEvolutionStatus;
+}
+
+export interface ContourEvolution {
+  available: boolean;
+  ticker: string;
+  positions: HeatPositions;
+  baseline_mode: ContourBaseline;
+  range_pct: number;
+  source: string;
+  unit?: string;
+  pct_basis?: "magnitude_abs" | string;
+  reason?: string;
+  message?: string;
+  frame_count?: number;
+  latest_at?: string;
+  baseline_at?: string;
+  elapsed_min?: number;
+  available_span_min?: number;
+  latest_spot?: number;
+  baseline_spot?: number;
+  rows?: ContourEvolutionRow[];
+}

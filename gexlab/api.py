@@ -264,6 +264,34 @@ def contour_matrix(
         }
 
 
+@app.get("/api/contour/evolution")
+def contour_evolution(
+    ticker: str,
+    positions: str = Query("oi", pattern="^(oi|oi_vol)$"),
+    baseline: str = Query("15m", pattern="^(5m|15m|30m|60m|first)$"),
+    range: float = Query(5.0, gt=0, le=10),  # noqa: A002 (query name matches /api/heatmap)
+):
+    """Read-only same-day intraday evolution from real live snapshots only (no modeled frames, no structural_score)."""
+    t = _ticker(ticker)
+    try:
+        from gexlab import contour_evolution as CE
+        result = CE.evolution_for_ticker(t, positions=positions, baseline=baseline, range_pct=range)
+        result.pop("structural_score", None)
+        return result
+    except Exception as e:  # noqa: BLE001 - optional evolution must never break core API
+        log.warning("contour evolution failed for %s: %s", t, e)
+        return {
+            "available": False,
+            "ticker": t,
+            "positions": positions,
+            "baseline_mode": baseline,
+            "range_pct": range,
+            "source": "nightwatch-contour",
+            "reason": "evolution_error",
+            "message": str(e),
+        }
+
+
 try:   # trade guidance (gexlab/guidance); optional, must never take down the core API
     from gexlab.guidance.api import router as _guidance_router
     app.include_router(_guidance_router)

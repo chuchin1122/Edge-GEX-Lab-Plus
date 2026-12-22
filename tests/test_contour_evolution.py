@@ -1,0 +1,142 @@
+"""Unit tests for gexlab.contour_evolution and GET /api/contour/evolution."""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from gexlab import contour_evolution as CE
+from gexlab import heatmap
+from gexlab.engine.calendar import TradingCalendar, settlement_dt
+
+UTC = timezone.utc
+DAY = date(2026, 12, 18)
+CAL = TradingCalendar.weekdays(date(2026, 12, 1), date(2026, 12, 31))
+
+
+def _col(minute_offset: int, spot: float, strikes: list[float], ivs: list[float], ois: list[float], signs: list[int], vols: list[float] | None = None, expiry: date = date(2026, 12, 22)) -> heatmap.Column:
+    t = datetime(2026, 12, 18, 15, 0, 0, tzinfo=UTC) + timedelta(minutes=minute_offset)
+    settle_s = settlement_dt(expiry, "PM", CAL).timestamp()
+    n = len(strikes)
+    vol_arr = np.array(vols if vols is not None else [0.0] * n, dtype=np.float32)
+    book = heatmap.Book(
+        K=np.array(strikes, dtype=np.float32),
+        iv=np.array(ivs, dtype=np.float32),
+        sign=np.array(signs, dtype=np.int8),
+        oi=np.array(ois, dtype=np.float32),
+        vol=vol_arr,
+        settle_s=np.full(n, settle_s, dtype=float),
+        exp=np.zeros(n, dtype=np.int16),
+        expiries=[expiry.isoformat()],
+    )
+    return heatmap.Column(t=t, spot=spot, at_s=t.timestamp(), book=book, kind="live")
+
+
+def test_no_frames_and_single_frame_return_unavailable():
+    r0 = CE.compute_from_columns("SPY", [])
+    assert r0["available"] is False and r0["reason"] == "no_live_frames"
+
+    c0 = _col(0, 100.0, [100.0], [0.20], [1000.0], [1])
+    r1 = CE.compute_from_columns("SPY", [c0])
+    assert r1["available"] is False and r1["reason"] == "single_frame" and r1["frame_count"] == 1
+
+
+def test_insufficient_history_and_modeled_ignored():
+    c0 = _col(0, 100.0, [100.0], [0.20], [1000.0], [1])
+    c1 = _col(5, 100.0, [100.0], [0.20], [1200.0], [1])
+    # A fake modeled frame 30 minutes earlier MUST be ignored.
+    fake = heatmap.Column(t=c0.t - timedelta(minutes=30), spot=c0.spot, at_s=c0.at_s, book=c0.book, kind="modeled")
+
+    r = CE.compute_from_columns("SPY", [fake, c0, c1], baseline="15m")
+    assert r["available"] is False
+    assert r["reason"] == "insufficient_history"
+    assert r["frame_count"] == 2
+    assert r["available_span_min"] == 5.0
+
+
+def test_magnitude_delta_pct_flip_new_gone_and_small_base():
+    # Strike 100 (call): OI 1000 -> 1250 => positive GEX grows +25%
+    # Strike 98  (put):  OI 1000 -> 1200 => negative GEX magnitude grows +20% (delta_pct_abs > 0)
+    # Strike 99  (call/put flip): call 500 -> put 500 => flipped
+    # Strike 101 (call): only in now => new
+    # Strike 102 (put):  only in base => gone
+    # Strike 103 (call): tiny base (1) -> 10 => small_base (no exploding %)
+    base = _col(
+        0,
+        100.0,
+        [100.0, 98.0, 99.0, 102.0, 103.0],
+        [0.20, 0.20, 0.20, 0.20, 0.20],
+        [100_000.0, 100_000.0, 50_000.0, 100_000.0, 10.0],
+        [1, -1, 1, -1, 1],
+    )
+    now = _col(
+        15,
+        100.0,
+        [100.0, 98.0, 99.0, 101.0, 103.0],
+        [0.20, 0.20, 0.20, 0.20, 0.20],
+        [125_000.0, 120_000.0, 50_000.0, 100_000.0, 50.0],
+        [1, -1, -1, 1, 1],
+    )
+
+    res = CE.compute_from_columns("SPY", [base, now], baseline="15m", range_pct=5.0)
+    assert res["available"] is True
+    assert res["elapsed_min"] == 15.0
+    assert res["pct_basis"] == "magnitude_abs"
+    assert "structural_score" not in res
+
+    by_k = {r["strike"]: r for r in res["rows"]}
+    assert by_k[100.0]["status"] == "changed"
+    assert by_k[100.0]["delta_pct_abs"] > 0
+    assert by_k[100.0]["delta_gex"] > 0
+
+    # Negative wall thickening shows POSITIVE delta_pct_abs while delta_gex is NEGATIVE.
+    assert by_k[98.0]["status"] == "changed"
+    assert by_k[98.0]["now_gex"] < by_k[98.0]["base_gex"] < 0
+    assert by_k[98.0]["delta_gex"] < 0
+    assert by_k[98.0]["delta_pct_abs"] > 0
+
+    assert by_k[99.0]["status"] == "flipped"
+    assert by_k[99.0]["delta_pct_abs"] is None
+
+    assert by_k[101.0]["status"] == "new"
+    assert by_k[102.0]["status"] == "gone"
+    assert by_k[103.0]["status"] == "small_base"
+    assert by_k[103.0]["delta_pct_abs"] is None
+
+
+def test_oi_vol_without_baseline_volume_returns_unavailable():
+    base = _col(0, 100.0, [100.0], [0.20], [1000.0], [1], vols=[0.0])
+    now = _col(15, 100.0, [100.0], [0.20], [1000.0], [1], vols=[500.0])
+    r = CE.compute_from_columns("SPY", [base, now], positions="oi_vol", baseline="15m")
+    assert r["available"] is False and r["reason"] == "no_volume_baseline"
+
+
+def test_api_contour_evolution_demo_degrades_honestly(monkeypatch):
+    from gexlab import api, service
+
+    monkeypatch.setenv("GEXLAB_DEMO", "1")
+    service._CHAINS.clear()
+    client = TestClient(api.app, base_url="http://127.0.0.1")
+
+    r = client.get("/api/contour/evolution", params={"ticker": "SPY"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["available"] is False
+    assert body["reason"] == "demo_mode"
+    assert body["frame_count"] == 0
+    assert "structural_score" not in body
+
+    assert client.get("/api/contour/evolution", params={"ticker": "SPY", "baseline": "bad"}).status_code == 422
+    assert client.get("/api/contour/evolution", params={"ticker": "SPY", "range": 15}).status_code == 422
+
+    # Unexpected failure still degrades without breaking core endpoints.
+    def _boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(CE, "evolution_for_ticker", _boom)
+    r_err = client.get("/api/contour/evolution", params={"ticker": "SPY"})
+    assert r_err.status_code == 200
+    assert r_err.json()["available"] is False and r_err.json()["reason"] == "evolution_error"
+    assert client.get("/api/health").status_code == 200

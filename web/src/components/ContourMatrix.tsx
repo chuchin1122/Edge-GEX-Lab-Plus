@@ -1,6 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
-import type { ContourMatrixData, HeatPositions } from "../api/types";
+import type {
+  ContourBaseline,
+  ContourEvolution,
+  ContourEvolutionRow,
+  ContourMatrixData,
+  HeatPositions,
+} from "../api/types";
 import { strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync } from "../lib/hooks";
@@ -14,8 +20,21 @@ interface HoverState {
   value: number | null;
   isMaxPos: boolean;
   isMaxAbs: boolean;
+  evo?: ContourEvolutionRow;
   x: number;
   y: number;
+}
+
+const BASELINE_OPTIONS: readonly ContourBaseline[] = ["5m", "15m", "30m", "60m", "first"];
+const BASELINE_KEY = "gexlab.contourBaseline";
+function readBaseline(): ContourBaseline {
+  try {
+    const v = window.localStorage.getItem(BASELINE_KEY);
+    if (v && (BASELINE_OPTIONS as readonly string[]).includes(v)) return v as ContourBaseline;
+  } catch {
+    /* ignore */
+  }
+  return "15m";
 }
 
 const SCALE_KEY = "gexlab.contourScale";
@@ -106,10 +125,19 @@ export default function ContourMatrix({
   refreshKey: string | null;
 }) {
   const [scale, setScaleState] = useState<ScaleMode>(readScale);
+  const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
   const setScale = (m: ScaleMode) => {
     setScaleState(m);
     try {
       window.localStorage.setItem(SCALE_KEY, m);
+    } catch {
+      /* ignore */
+    }
+  };
+  const setBaseline = (b: ContourBaseline) => {
+    setBaselineState(b);
+    try {
+      window.localStorage.setItem(BASELINE_KEY, b);
     } catch {
       /* ignore */
     }
@@ -120,6 +148,26 @@ export default function ContourMatrix({
     [ticker, positions, rangePct, refreshKey],
     true,
   );
+  const evoRes = useAsync<ContourEvolution>(
+    () => api.contourEvolution(ticker, positions, baseline, rangePct),
+    [ticker, positions, baseline, rangePct, refreshKey],
+    true,
+  );
+  const evo =
+    evoRes.data &&
+    evoRes.data.ticker === ticker &&
+    evoRes.data.positions === positions &&
+    evoRes.data.baseline_mode === baseline &&
+    evoRes.data.range_pct === rangePct
+      ? evoRes.data
+      : null;
+  const evoByStrike = useMemo(() => {
+    const map = new Map<number, ContourEvolutionRow>();
+    if (evo?.available && evo.rows) {
+      for (const r of evo.rows) map.set(Math.round(r.strike * 10000) / 10000, r);
+    }
+    return map;
+  }, [evo]);
   const d =
     res.data &&
     res.data.ticker === ticker &&
@@ -251,6 +299,7 @@ export default function ContourMatrix({
     value: number | null,
     isMaxPos: boolean,
     isMaxAbs: boolean,
+    evoRow?: ContourEvolutionRow,
   ) => {
     const box = boxRef.current;
     if (!box) return;
@@ -261,6 +310,7 @@ export default function ContourMatrix({
       value,
       isMaxPos,
       isMaxAbs,
+      evo: evoRow,
       x: e.clientX - r.left + box.scrollLeft + 12,
       y: e.clientY - r.top + box.scrollTop + 12,
     });
@@ -277,6 +327,24 @@ export default function ContourMatrix({
             Diverging
           </button>
         </div>
+
+        <div className="seg" role="group" aria-label="Evolution baseline">
+          {BASELINE_OPTIONS.map((b) => (
+            <button key={b} type="button" aria-pressed={baseline === b} onClick={() => setBaseline(b)}>
+              {b === "first" ? "Open" : b}
+            </button>
+          ))}
+        </div>
+
+        {evo && evo.available ? (
+          <span className="cm-badge ok">
+            Δ% vs {evo.baseline_mode} ({evo.elapsed_min}m ago)
+          </span>
+        ) : evo ? (
+          <span className="cm-badge muted" title={evo.message ?? ""}>
+            Δ% unavailable ({evo.reason ?? "off"})
+          </span>
+        ) : null}
 
         <span className={`cm-badge ${d.stale ? "warn" : "ok"}`}>
           {d.stale ? "Cache expired (stale)" : "Cache ok (not stale)"}
@@ -338,10 +406,15 @@ export default function ContourMatrix({
               <th className="net">
                 Net<small>visible</small>
               </th>
+              <th className={`cm-delta-col ${evo?.available ? "" : "cm-delta-off"}`}>
+                Δ%<small>{evo?.available ? `${evo.elapsed_min ?? ""}m` : "off"}</small>
+              </th>
             </tr>
           </thead>
           <tbody>
-            {strikes.map((k, i) => (
+            {strikes.map((k, i) => {
+              const er = evoByStrike.get(Math.round(k * 10000) / 10000);
+              return (
               <tr key={k} className={i === spotIdx ? "cm-spot" : ""}>
                 <td className="k">
                   {fut ? futPx(toFut(k, fut)) : fmtStrike(k)}
@@ -386,8 +459,28 @@ export default function ContourMatrix({
                     </td>
                   );
                 })()}
+                <td
+                  className={`cm-delta-col ${evo?.available ? "" : "cm-delta-off"}`}
+                  onMouseMove={(e) => er && onMove(e, k, `Δ vs ${evo?.baseline_mode ?? baseline}`, er.delta_gex, false, false, er)}
+                >
+                  {!evo?.available ? (
+                    <span className="cm-pill-none">—</span>
+                  ) : !er ? null : er.status === "changed" && er.delta_pct_abs !== null ? (
+                    <span className={`cm-pill ${er.delta_pct_abs >= 0 ? "up" : "dn"}`}>
+                      {er.delta_pct_abs >= 0 ? "+" : ""}
+                      {Math.round(er.delta_pct_abs)}%
+                    </span>
+                  ) : er.status === "flipped" ? (
+                    <span className="cm-pill flip">FLIP</span>
+                  ) : er.status === "new" ? (
+                    <span className="cm-pill new">NEW</span>
+                  ) : er.status === "gone" ? (
+                    <span className="cm-pill-none">—</span>
+                  ) : null}
+                </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
 
@@ -398,7 +491,26 @@ export default function ContourMatrix({
               {hover.isMaxAbs && <span className="cm-tip-tag"> max |cell|</span>}
               {!hover.isMaxAbs && hover.isMaxPos && <span className="cm-tip-tag"> max +</span>}
             </div>
-            {hover.value === null ? (
+            {hover.evo ? (
+              <>
+                <div className="cm-tip-muted">
+                  {hover.evo.base_gex === null ? "missing" : compactGex(hover.evo.base_gex)} {"->"}{" "}
+                  {hover.evo.now_gex === null ? "missing" : compactGex(hover.evo.now_gex)} ({hover.evo.status})
+                </div>
+                {hover.evo.delta_gex !== null && (
+                  <div>
+                    Δnet_gex: {hover.evo.delta_gex > 0 ? "+" : ""}
+                    {hover.evo.delta_gex.toLocaleString("en-US", { maximumFractionDigits: 2 })} <code>{unit}</code>
+                  </div>
+                )}
+                {hover.evo.delta_pct_abs !== null && (
+                  <div>
+                    Δ% (|magnitude|): {hover.evo.delta_pct_abs >= 0 ? "+" : ""}
+                    {hover.evo.delta_pct_abs.toFixed(1)}%
+                  </div>
+                )}
+              </>
+            ) : hover.value === null ? (
               <div className="cm-tip-muted">No valid contract data</div>
             ) : (
               <div>

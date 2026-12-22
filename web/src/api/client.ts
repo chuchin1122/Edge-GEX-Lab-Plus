@@ -1,4 +1,6 @@
 import type {
+  ContourBaseline,
+  ContourEvolution,
   ContourMatrixData,
   ContourView,
   DataSources,
@@ -100,4 +102,6 @@ export const api = {
     http<ContourView>(`/api/contour?${q({ ticker, positions })}`),
   contourMatrix: (ticker: string, positions: HeatPositions = "oi", range = 5) =>
     http<ContourMatrixData>(`/api/contour/matrix?${q({ ticker, positions, range })}`),
+  contourEvolution: (ticker: string, positions: HeatPositions = "oi", baseline: ContourBaseline = "15m", range = 5) =>
+    http<ContourEvolution>(`/api/contour/evolution?${q({ ticker, positions, baseline, range })}`),
 };
