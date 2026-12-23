@@ -1,11 +1,32 @@
-> **Edge-GEX-Lab-Plus（增强版 / Fork）**
-> 本仓库基于 [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) 进行二次开发，原版引擎与默认视图保持不变，新增以下只读分析与可视化增强：
-> - **Nightwatch Contour 适配层**：新增 `/api/contour` 与侧栏可折叠 `ContourCard`。
-> - **Strike × Expiry Magma 矩阵**：Board 面板新增 `Classic / Matrix` 切换（持久化至 `localStorage`），采用 `Magma` 单调色阶、紧凑数值与极值高亮。
-> - **同日盘中演化追踪**：新增 `/api/contour/evolution`，基于真实 live `.npz` 快照展示 `Δnet_gex` 与行级稀疏 `Δ%` 胶囊（demo / 单帧自动降级）。
-> - **当前数据边界**：本地链缓存限于短期（0–7 DTE），暂不包含 VEX / Vanna。
-> - **新用户安装**：运行 `pip install -r requirements.txt`（或 `install.bat`）即可一并安装 pinned `nightwatch-contour` 依赖。
-> - **离线 / 弱网兜底（wheelhouse）**：在有网环境导出 `pip wheel --no-deps -w wheelhouse "nightwatch-contour @ git+https://github.com/Nightwatch-GEX/nightwatch-contour.git@5333a4d454e18fe5a8de7f03e6732bb79950a45f"`，实盘机执行 `pip install --no-index --find-links wheelhouse nightwatch-contour` 即可离线安装（可配合 `pip install --find-links wheelhouse -r requirements.txt`）。
+> **Edge-GEX-Lab-Plus (Community Fork)**
+>
+> Enhanced fork of [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) preserving the original GEX engine, `is_eligible()` gates, storage schemas, and default Live Map / Guidance views while adding read-only structural analytics, VEX & alignment visualization, intraday evolution, and SPX non-RTH refresh.
+
+## What's New in Edge-GEX-Lab-Plus
+
+Compared with upstream `simonro/Edge-GEX-Lab` (`d606559`), this fork adds 22 commits focused on dealer-positioning structure and matrix-based inspection without modifying core GEX calculations (`contract_gex()`, `finalize()`, `is_eligible()`, `coverage()`).
+
+| Area | Key Additions |
+|---|---|
+| **Strike × Expiry Matrix (`ContourMatrix`)** | Read-only `/api/contour/matrix` endpoint and `Classic / Matrix` toggle in **Board** (persisted in `localStorage`). Supports **Magma** (monotonic) and **Diverging** color scales, extreme-cell outlines, selected expiry column highlighting, and a compact 2-row header with a slim 6px dark scrollbar. |
+| **Intraday 0DTE Evolution** | Read-only `/api/contour/evolution` endpoint backed strictly by live `.npz` snapshots (no modeled frames; rejects prior-session fallback via `session_date` validation). Selectable `5m · 15m · 30m · 60m · Open` baselines render inline `Δ%` pills for 0DTE cells (suppressed when a cell is empty or in ETH mode). |
+| **VEX & GEX-VEX Alignment** | Pure Black-Scholes `vanna()` (`gexlab/engine/bsm.py`) with a **0DTE `T < 0.5h` clamp guardrail** (returns `0.0` to avoid `1/sqrt(T)` blowup, surfaced in tooltips). Matrix header adds a **`GEX \| VEX \| Align`** 3-state toggle. The **Align** view maps `aligned_pos`, `aligned_neg`, `diverged`, and `neutral` (`2%` relative noise floor) with `+/+`, `-/-`, `+/-`, `-/+`, `·` notation, a 3-color semantic legend, a live **`Vol drift`** badge (`Falling` / `Rising` / `Flat`), and a `?` reading guide for negative vs. positive spot-IV correlation. |
+| **`CONTOUR STRUCTURE` Card** | Read-only `/api/contour` adapter powered by pinned `nightwatch-contour` (`structural_score` excluded). Displays `dominant_wall`, `vex_peak` (largest absolute net VEX strike across visible expiries), `gex_vex_align`, and local `OI=0 · Vol fallback` notices. |
+| **OI=0 · Volume Fallback (M1)** | When live open interest reports `0` alongside active volume (post-open only), fallback cells reuse volume weighting, display a subtle amber dot indicator, and report visible-range fallback counts. |
+| **SPX ETH / `/ES`-Implied Refresh** | Non-RTH display refresh for SPX using the front `/ES` futures quote (`futures_quote()` with an isolated `ES_ETH` cooldown bucket) and basis anchor (`implied_spx = es_price - basis`). Re-values a shallow copy of the frozen OI/IV chain at `now` (naturally dropping expired 0DTE) without writing to the recorder, DB, or evolution history. Persists the last usable base chain atomically to `data/cache/eth_base_SPX.json` (gitignored) for overnight cold starts; silently falls back when `/ES` is unavailable, stale (>180s), or deviates >15%. Configured via `GEXLAB_ETH_IMPLIED`, `ETH_QUOTE_TTL_S` (30s), `ETH_QUOTE_MAX_AGE_S` (180s), and `ETH_MAX_SPOT_DEV_FRAC` (0.15). |
+| **UI/UX & Engineering Hygiene** | Keep-previous-data (SWR) anti-flicker updates with subtle 220–260ms color transitions and pulse guards (`prefers-reduced-motion` + cell-count cap), unified portal-based dark `<DarkTip>` tooltips with viewport-aware flipping, all-English UI copy, and targeted pytest suites (`test_contour_adapter.py`, `test_contour_evolution.py`, `test_eth_implied.py`, `test_vex.py`). |
+
+### Additional Dependency (`nightwatch-contour`)
+
+- **Standard install:** `pip install -r requirements.txt` installs the pinned `nightwatch-contour` package alongside all upstream dependencies.
+- **Offline / wheelhouse fallback:**
+  ```bash
+  # On a networked machine
+  pip wheel --no-deps -w wheelhouse "nightwatch-contour @ git+https://github.com/Nightwatch-GEX/nightwatch-contour.git@5333a4d454e18fe5a8de7f03e6732bb79950a45f"
+
+  # On an offline machine
+  pip install --no-index --find-links wheelhouse nightwatch-contour
+  ```
 
 ---
 
