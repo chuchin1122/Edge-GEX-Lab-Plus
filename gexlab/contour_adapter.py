@@ -436,6 +436,21 @@ def analyze_chain(
     else:
         gex_vex_align = "diverged"
 
+    vex_by_strike: dict[float, float] = defaultdict(float)
+    for (k, _exp), v in vex_totals.items():
+        vex_by_strike[float(k)] += float(v)
+    if vex_by_strike:
+        peak_k, peak_v = max(vex_by_strike.items(), key=lambda item: (abs(item[1]), item[0]))
+        if abs(peak_v) > 0:
+            vex_peak_strike: float | None = peak_k
+            vex_peak_net_vex: float | None = peak_v
+        else:
+            vex_peak_strike = None
+            vex_peak_net_vex = None
+    else:
+        vex_peak_strike = None
+        vex_peak_net_vex = None
+
     payload.update(
         {
             "source": SOURCE_NAME,
@@ -446,6 +461,8 @@ def analyze_chain(
             "net_gex_total": net_gex_total,
             "net_vex_total": net_vex_total,
             "gex_vex_align": gex_vex_align,
+            "vex_peak_strike": vex_peak_strike,
+            "vex_peak_net_vex": vex_peak_net_vex,
             "aggregation": stats,
         }
     )

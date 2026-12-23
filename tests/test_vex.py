@@ -240,3 +240,73 @@ def test_eth_implied_vex_recomputes_with_spot_without_writing_base_file(monkeypa
     assert m_a["vex_cells"][0][0] != pytest.approx(m_b["vex_cells"][0][0])
     assert m_b["session_mode"] == "eth_es_implied"
     assert not base_file.exists()
+
+
+def test_analyze_chain_align_states_and_vex_peak():
+    d1 = date(2026, 12, 21)
+    d2 = date(2026, 12, 22)
+    t1 = 3.0 / 365.0
+    t2 = 4.0 / 365.0
+
+    # 1. aligned_pos: OTM call (K > S => GEX > 0, VEX > 0)
+    c_pos = _chain([_contract("C104", 104.0, d1, "call", oi=5000, iv=0.20, T=t1)], spot=100.0)
+    r_pos = contour_adapter.analyze_chain(c_pos)
+    assert r_pos["net_gex_total"] > 0
+    assert r_pos["net_vex_total"] > 0
+    assert r_pos["gex_vex_align"] == "aligned_pos"
+    assert r_pos["vex_peak_strike"] == pytest.approx(104.0)
+    assert r_pos["vex_peak_net_vex"] == pytest.approx(r_pos["net_vex_total"])
+
+    # 2. aligned_neg: ITM put (K > S => GEX < 0, d2 < 0 => vanna > 0 => put VEX < 0)
+    c_neg = _chain([_contract("P104", 104.0, d1, "put", oi=5000, iv=0.20, T=t1)], spot=100.0)
+    r_neg = contour_adapter.analyze_chain(c_neg)
+    assert r_neg["net_gex_total"] < 0
+    assert r_neg["net_vex_total"] < 0
+    assert r_neg["gex_vex_align"] == "aligned_neg"
+    assert r_neg["vex_peak_strike"] == pytest.approx(104.0)
+    assert r_neg["vex_peak_net_vex"] < 0
+
+    # 3. diverged: OTM put (K < S => GEX < 0, d2 > 0 => vanna < 0 => put VEX > 0)
+    c_div = _chain([_contract("P96", 96.0, d1, "put", oi=5000, iv=0.22, T=t1)], spot=100.0)
+    r_div = contour_adapter.analyze_chain(c_div)
+    assert r_div["net_gex_total"] < 0
+    assert r_div["net_vex_total"] > 0
+    assert r_div["gex_vex_align"] == "diverged"
+    assert r_div["vex_peak_strike"] == pytest.approx(96.0)
+    assert r_div["vex_peak_net_vex"] > 0
+
+    # 4. neutral boundary: call at 104 + put at 102 keep gross > 0 while net GEX < 2% of gross
+    c_neu = _chain(
+        [
+            _contract("C104", 104.0, d1, "call", oi=5000, iv=0.20, T=t1),
+            _contract("P104", 104.0, d2, "put", oi=5000, iv=0.20, T=t1),
+        ],
+        spot=100.0,
+    )
+    r_neu = contour_adapter.analyze_chain(c_neu)
+    assert r_neu["gex_vex_align"] == "neutral"
+
+    # 5. vex_peak aggregates across expiries and selects strike with largest |net_vex| even when negative
+    c_peak = _chain(
+        [
+            _contract("C104_1", 104.0, d1, "call", oi=1000, iv=0.20, T=t1),
+            _contract("P105_1", 105.0, d1, "put", oi=3000, iv=0.20, T=t1),
+            _contract("P105_2", 105.0, d2, "put", oi=3000, iv=0.20, T=t2),
+        ],
+        spot=100.0,
+    )
+    r_peak = contour_adapter.analyze_chain(c_peak)
+    assert r_peak["vex_peak_strike"] == pytest.approx(105.0)
+    assert r_peak["vex_peak_net_vex"] < 0
+
+    # 6. Clamped-only chain returns None for vex_peak and gex_vex_align; empty chain raises ValueError from Contour
+    short_t = 0.25 / (365.0 * 24.0)
+    c_clamped = _chain([_contract("C100_0", 100.0, d1, "call", oi=100, iv=0.20, T=short_t)], spot=100.0)
+    r_clamped = contour_adapter.analyze_chain(c_clamped)
+    assert r_clamped["gex_vex_align"] is None
+    assert r_clamped["vex_peak_strike"] is None
+    assert r_clamped["vex_peak_net_vex"] is None
+
+    with pytest.raises(ValueError):
+        contour_adapter.analyze_chain(_chain([], spot=100.0))
+

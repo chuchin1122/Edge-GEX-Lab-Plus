@@ -858,6 +858,8 @@ export interface ContourView {
   net_gex_total?: number;
   net_vex_total?: number;
   gex_vex_align?: "aligned_pos" | "aligned_neg" | "diverged" | "neutral" | null;
+  vex_peak_strike?: number | null;
+  vex_peak_net_vex?: number | null;
   aggregation?: {
     warnings?: string[];
     oi_total?: number;

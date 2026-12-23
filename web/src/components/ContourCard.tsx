@@ -284,6 +284,22 @@ export default function ContourCard({
                 </div>
 
                 <div className="ct-row">
+                  <span className="ct-label">vex_peak</span>
+                  <span className="ct-value">
+                    <DarkTip
+                      text="Strike with the largest absolute net Vanna exposure across visible expiries (USD per 1 vol pt move)."
+                      clickToggle
+                    >
+                      <span tabIndex={0}>
+                        {d.vex_peak_strike != null && d.vex_peak_net_vex != null
+                          ? `${strike(d.vex_peak_strike)} / ${gex(d.vex_peak_net_vex, { sign: true })}`
+                          : "—"}
+                      </span>
+                    </DarkTip>
+                  </span>
+                </div>
+
+                <div className="ct-row">
                   <span className="ct-label">gex_vex_align</span>
                   <span className="ct-value">
                     {alignMeta ? (
