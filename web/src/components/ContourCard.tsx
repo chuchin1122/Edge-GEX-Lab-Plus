@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { ContourView, HeatPositions } from "../api/types";
 import { gex, strike } from "../lib/format";
+import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, usePrefersReducedMotion } from "../lib/hooks";
 import { DarkTip } from "./ui";
 import "./ContourCard.css";
@@ -71,10 +72,14 @@ export default function ContourCard({
   ticker,
   positions,
   refreshKey,
+  fut,
+  spot,
 }: {
   ticker: string;
   positions: HeatPositions;
   refreshKey: string | null;
+  fut?: FutConv | null;
+  spot?: number | null;
 }) {
   const [open, setOpen] = useState(true);
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -267,9 +272,22 @@ export default function ContourCard({
                 <div className={`ct-row${changedRows.wall ? " ct-row-changed" : ""}`}>
                   <span className="ct-label">dominant_wall</span>
                   <span className="ct-value ct-wall-val">
-                    {wall
-                      ? `${strike(wall.strike)} / ${gex(wall.net_gex, { sign: true })}`
-                      : "n/a"}
+                    {wall ? (
+                      fut ? (
+                        <DarkTip
+                          text={`Raw strike: ${strike(wall.strike)} · ${fut.root} Eq: ${futPx(toFut(wall.strike, fut))}${spot != null ? ` (Spot ${strike(spot)} → ${fut.root} ${futPx(toFut(spot, fut))})` : ""}`}
+                          clickToggle
+                        >
+                          <span tabIndex={0}>
+                            {`${fut.root} ${futPx(toFut(wall.strike, fut))} / ${gex(wall.net_gex, { sign: true })}`}
+                          </span>
+                        </DarkTip>
+                      ) : (
+                        `${strike(wall.strike)} / ${gex(wall.net_gex, { sign: true })}`
+                      )
+                    ) : (
+                      "n/a"
+                    )}
                     {wall && isVolFallback && (
                       <DarkTip
                         text="Estimated from today's trading volume fallback because source reported OI=0."
@@ -287,12 +305,16 @@ export default function ContourCard({
                   <span className="ct-label">vex_peak</span>
                   <span className="ct-value">
                     <DarkTip
-                      text="Strike with the largest absolute net Vanna exposure across visible expiries (USD per 1 vol pt move)."
+                      text={
+                        d.vex_peak_strike != null && fut
+                          ? `Strike with the largest absolute net Vanna exposure across visible expiries (USD per 1 vol pt move). Raw strike: ${strike(d.vex_peak_strike)} · ${fut.root} Eq: ${futPx(toFut(d.vex_peak_strike, fut))}${spot != null ? ` (Spot ${strike(spot)} → ${fut.root} ${futPx(toFut(spot, fut))})` : ""}.`
+                          : "Strike with the largest absolute net Vanna exposure across visible expiries (USD per 1 vol pt move)."
+                      }
                       clickToggle
                     >
                       <span tabIndex={0}>
                         {d.vex_peak_strike != null && d.vex_peak_net_vex != null
-                          ? `${strike(d.vex_peak_strike)} / ${gex(d.vex_peak_net_vex, { sign: true })}`
+                          ? `${fut ? `${fut.root} ${futPx(toFut(d.vex_peak_strike, fut))}` : strike(d.vex_peak_strike)} / ${gex(d.vex_peak_net_vex, { sign: true })}`
                           : "—"}
                       </span>
                     </DarkTip>

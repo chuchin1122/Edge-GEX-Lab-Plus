@@ -732,7 +732,7 @@ export default function ContourMatrix({
             </DarkTip>
           )}
           {spotOutOfRange && (
-            <DarkTip text={`Spot ${spotText} is outside visible +-${d.range_pct}% range`} clickToggle>
+            <DarkTip text={`Spot ${fut ? `${fut.root} ${spotText}` : spotText} is outside visible +-${d.range_pct}% range`} clickToggle>
               <span className="cm-badge warn" tabIndex={0}>
                 Spot out
               </span>
@@ -840,7 +840,7 @@ export default function ContourMatrix({
         <table>
           <thead>
             <tr>
-              <th className="k">Strike</th>
+              <th className="k">Strike{fut ? <small>{fut.root} Eq</small> : null}</th>
               {expirations.map((exp) => {
                 const isSel = isSubsetSelection && selectedSet.has(exp);
                 const isZero = exp === zeroDteExpiry;
@@ -997,7 +997,8 @@ export default function ContourMatrix({
             }}
           >
             <div>
-              <b>{fut ? futPx(toFut(hover.strike, fut)) : fmtStrike(hover.strike)}</b> | {hover.expiry}
+              <b>{fut ? `${fut.root} ${futPx(toFut(hover.strike, fut))}` : fmtStrike(hover.strike)}</b>
+              {fut && <span className="cm-tip-muted"> ({fmtStrike(hover.strike)})</span>} | {hover.expiry}
               {hover.isMaxAbs && <span className="cm-tip-tag"> max |cell|</span>}
               {!hover.isMaxAbs && hover.isMaxPos && <span className="cm-tip-tag"> max +</span>}
             </div>

@@ -714,7 +714,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           <div className="side">
             {futOn && <FuturesPanel ticker={ticker} f={futData} error={futQ.error} loading={futQ.loading} ov={ov} onOverride={setOverride} />}
             <LevelsPanel m={sm} levels={levels} frozen={showFrozen} layout="grid" onExplain={() => setDrawer(true)} fut={conv} />
-            {view === "board" && <ContourCard ticker={ticker} positions={positions} refreshKey={m?.as_of ?? null} />}
+            {view === "board" && <ContourCard ticker={ticker} positions={positions} refreshKey={m?.as_of ?? null} fut={conv} spot={m ? spotOf(m) : null} />}
             {m && m.vol_drift !== undefined && <VolDriftCard m={m} onExplain={() => setDrawer(true)} />}
             <ExpiryPanel m={sm} exps={expList} />
             {m && m.warnings.length > 0 && (
