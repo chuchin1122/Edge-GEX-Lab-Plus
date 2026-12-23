@@ -195,15 +195,18 @@ export default function ContourMatrix({
   const cellVolFallback = d?.cell_vol_fallback ?? [];
   const rowTotals = d?.row_totals ?? [];
   const spot = d?.spot;
+  const ethImplied = d?.session_mode === "eth_es_implied" ? (d.eth_implied ?? null) : null;
+  const isEthImplied = Boolean(ethImplied);
   const zeroDteExpiry =
     d?.session_date_et && expirations.includes(d.session_date_et) ? d.session_date_et : null;
 
   const evoRes = useAsync<ContourEvolution>(
     () => api.contourEvolution(ticker, positions, baseline, rangePct, zeroDteExpiry ?? undefined),
     [ticker, positions, baseline, rangePct, zeroDteExpiry, refreshKey],
-    Boolean(zeroDteExpiry),
+    Boolean(zeroDteExpiry && !isEthImplied),
   );
   const evoMatched =
+    !isEthImplied &&
     zeroDteExpiry &&
     evoRes.data &&
     evoRes.data.ticker === ticker &&
@@ -217,7 +220,7 @@ export default function ContourMatrix({
     evoMatched && d?.session_date_et && evoMatched.session_date === d.session_date_et,
   );
   const evo = evoMatched && (!evoMatched.available || evoSessionMatches) ? evoMatched : null;
-  const evoActive = Boolean(evo?.available && evoSessionMatches);
+  const evoActive = Boolean(!isEthImplied && evo?.available && evoSessionMatches);
   const evoSessionMismatch = Boolean(evoMatched?.available && !evoSessionMatches);
   const evoByStrike = useMemo(() => {
     const map = new Map<number, ContourEvolutionRow>();
@@ -514,7 +517,16 @@ export default function ContourMatrix({
         </div>
 
         <div className="cm-status-right">
-          {!zeroDteExpiry ? (
+          {isEthImplied && ethImplied ? (
+            <DarkTip
+              text={`ETH / ES-implied mode (non-RTH): live ${ethImplied.futures_symbol} (${ethImplied.futures_price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) minus ${ethImplied.basis_source.replace(/_/g, " ")} basis (${ethImplied.basis >= 0 ? "+" : ""}${ethImplied.basis.toFixed(2)}) = implied SPX ${ethImplied.implied_spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Recomputed over frozen OI/IV (not live RTH option quotes); 0DTE intraday Δ% is paused outside RTH.`}
+              clickToggle
+            >
+              <span className="cm-badge eth" tabIndex={0}>
+                ETH · {ethImplied.futures_symbol}-implied
+              </span>
+            </DarkTip>
+          ) : !zeroDteExpiry ? (
             <DarkTip text="No 0DTE column in the current matrix window." clickToggle>
               <span className="cm-badge muted" tabIndex={0}>
                 No 0DTE

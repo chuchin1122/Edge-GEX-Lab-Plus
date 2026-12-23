@@ -138,7 +138,8 @@
   border-color: var(--line-2, #2a2235);
 }
 
-.cm-badge.scope {
+.cm-badge.scope,
+.cm-badge.eth {
   color: #2fe6ff;
   border-color: rgba(47, 230, 255, 0.45);
 }

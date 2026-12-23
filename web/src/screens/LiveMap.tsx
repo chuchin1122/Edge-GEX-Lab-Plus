@@ -16,6 +16,7 @@ import { useAsync, useNow } from "../lib/hooks";
 import { liveOf, spotOf } from "../lib/live";
 
 const REFRESH_S = 60;
+const ETH_REFRESH_S = 30;
 const RANGES = [2, 5, 10] as const;
 const CURVE_NOTE = "Recalculates the selected chain at each price, holding IV, open interest and time fixed.";
 const UNSIGNED_NOTE = "Direction is not modeled in this view.";
@@ -220,20 +221,23 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
     if (map.error) setFetchedAt(Date.now());
   }, [map.error]);
 
+  const m = map.data && map.data.ticker === ticker ? map.data : null;
+  const ethImplied = m?.feed.session_mode === "eth_es_implied" ? (m.feed.eth_implied ?? null) : null;
+  const isEthImplied = Boolean(ethImplied);
+  const refreshS = isEthImplied ? ETH_REFRESH_S : REFRESH_S;
+
   // auto refresh with countdown
   const now = useNow(true, 250);
   const elapsed = fetchedAt ? (now - fetchedAt) / 1000 : 0;
-  const remaining = Math.max(0, Math.ceil(REFRESH_S - elapsed));
+  const remaining = Math.max(0, Math.ceil(refreshS - elapsed));
   const reloadRef = useRef(map.reload);
   reloadRef.current = map.reload;
   useEffect(() => {
-    if (!paused && fetchedAt && !map.loading && elapsed >= REFRESH_S) {
+    if (!paused && fetchedAt && !map.loading && elapsed >= refreshS) {
       setFetchedAt(Date.now()); // restart the clock now, the data effect resets it on arrival
       reloadRef.current();
     }
-  }, [elapsed, paused, fetchedAt, map.loading]);
-
-  const m = map.data && map.data.ticker === ticker ? map.data : null;
+  }, [elapsed, paused, fetchedAt, map.loading, refreshS]);
 
   // Futures view: a display transform. The map stays in index or ETF units; /api/futures returns the basis (and the
   // ETF ratio) and every shown level is round_to_tick(level * ratio + basis). Fetched again with each map refresh.
@@ -310,14 +314,27 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const chartH = present ? Math.max(420, winH - 560 - magRow - captionRows * 26) : Math.max(500, winH - 330 - captionRows * 22);
 
   // top bar status
-  const feedState = !m ? "none" : !m.feed.market_open ? "closed" : m.feed.stale ? "stale" : "live";
+  const feedState = !m ? "none" : isEthImplied ? "eth" : !m.feed.market_open ? "closed" : m.feed.stale ? "stale" : "live";
+  const ethTip = ethImplied
+    ? `ETH / ES-implied mode (non-RTH): live ${ethImplied.futures_symbol} (${ethImplied.futures_price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) minus ${ethImplied.basis_source.replace(/_/g, " ")} basis (${ethImplied.basis >= 0 ? "+" : ""}${ethImplied.basis.toFixed(2)}) = implied SPX ${ethImplied.implied_spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Recomputed over frozen OI/IV (not live RTH option quotes); refreshes every ${ETH_REFRESH_S}s.`
+    : null;
   useTopMeta(
     {
       node: m ? (
         <>
           <span className={`dot ${feedState === "live" ? "live" : feedState}`} aria-hidden />
           <span>
-            {feedState === "stale" ? (
+            {feedState === "eth" && ethImplied ? (
+              <DarkTip text={ethTip} clickToggle>
+                <span tabIndex={0}>
+                  <b style={{ color: "#2fe6ff" }}>ETH · {ethImplied.futures_symbol}-implied</b>
+                  <span className="hide-sm">
+                    {" "}({ethImplied.futures_price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · basis{" "}
+                    {ethImplied.basis >= 0 ? "+" : ""}{ethImplied.basis.toFixed(2)})
+                  </span>
+                </span>
+              </DarkTip>
+            ) : feedState === "stale" ? (
               <b style={{ color: "var(--amber)" }}>Stale: no refresh since {nyTime(m.feed.last_success, true)}</b>
             ) : feedState === "closed" ? (
               <>
@@ -350,9 +367,9 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
       ) : (
         <span>Loading feed</span>
       ),
-      progress: paused || !fetchedAt ? null : Math.min(1, elapsed / REFRESH_S),
+      progress: paused || !fetchedAt ? null : Math.min(1, elapsed / refreshS),
     },
-    [m, feedState, map.error, fatal, paused, fetchedAt, Math.floor(elapsed * 4)],
+    [m, feedState, ethTip, refreshS, map.error, fatal, paused, fetchedAt, Math.floor(elapsed * 4)],
   );
 
   const chooseTicker = useCallback(
@@ -620,7 +637,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         <TosCopy ticker={ticker} target={futOn ? "futures" : "index"} />
         <VoiceAlerts map={m} ticker={ticker} resetKey={`${ticker}|${selKey}|${signedMode}`} fut={conv} />
         <div className="refresh">
-          <Countdown remaining={remaining} paused={paused} frac={fetchedAt ? Math.min(1, elapsed / REFRESH_S) : 0} loading={map.loading} />
+          <Countdown remaining={remaining} paused={paused} frac={fetchedAt ? Math.min(1, elapsed / refreshS) : 0} loading={map.loading} />
           <button type="button" className="icon-btn" onClick={() => setPaused((p) => !p)} aria-label={paused ? "Resume auto refresh" : "Pause auto refresh"} title={paused ? "Resume" : "Pause"}>
             <Icon name={paused ? "play" : "pause"} size={13} />
           </button>

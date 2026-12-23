@@ -175,6 +175,365 @@ class _Entry:
 _CHAINS: dict[str, _Entry] = {}
 _LOCKS: dict[str, threading.Lock] = {}
 _LEVEL_CACHE: dict = {}
+_ETH_BASIS: dict[tuple[str, str], dict] = {}
+_ETH_CHAINS: dict[str, tuple[float, str | None, Chain]] = {}
+_ETH_LOCK = threading.Lock()
+_ETH_BASE_VERSION = 1
+
+
+def _eth_base_path(ticker: str) -> Path:
+    return config.CACHE_DIR / f"eth_base_{ticker.upper()}.json"
+
+
+def _parse_iso_dt(raw: str | None) -> datetime | None:
+    if not raw or not isinstance(raw, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
+
+
+def _is_usable_eth_base(chain: Chain | None, cal: TradingCalendar | None, now: datetime) -> bool:
+    """True when `chain` has at least one unexpired valid positive-OI contract within +-10% of spot."""
+    if chain is None or not chain.contracts or chain.spot is None:
+        return False
+    spot = chain.spot.price
+    if not (math.isfinite(spot) and spot > 0):
+        return False
+    from gexlab.engine.calendar import time_to_expiry
+
+    band = config.COVERAGE_STRIKE_BAND + 1e-12
+    for c in chain.contracts:
+        if not c.valid or (c.oi or 0) <= 0:
+            continue
+        if abs(c.strike / spot - 1.0) > band:
+            continue
+        if time_to_expiry(now, c.expiry, c.settlement, cal) > 0:
+            return True
+    return False
+
+
+def _save_eth_base(chain: Chain, cal: TradingCalendar | None, now: datetime) -> None:
+    """Atomically persist the latest valid positive-OI base chain and basis anchors under data/cache/."""
+    from gexlab.engine.calendar import time_to_expiry
+    from gexlab.sources.base import atomic_write_bytes
+
+    ticker = chain.ticker.upper()
+    if config.is_demo() or ticker not in config.ETH_IMPLIED_TICKERS:
+        return
+    if not _is_usable_eth_base(chain, cal, now):
+        return
+    try:
+        with _ETH_LOCK:
+            anchors = {
+                sym: {
+                    "basis": float(val["basis"]),
+                    "source": str(val["source"]),
+                    "as_of": iso_z(val["as_of"]) if isinstance(val.get("as_of"), datetime) else None,
+                }
+                for (idx, sym), val in _ETH_BASIS.items()
+                if idx == ticker and math.isfinite(val.get("basis", float("nan")))
+            }
+        contracts_out = []
+        for c in chain.contracts:
+            if not c.valid:
+                continue
+            if time_to_expiry(now, c.expiry, c.settlement, cal) <= 0:
+                continue
+            contracts_out.append({
+                "symbol": c.symbol,
+                "root": c.root,
+                "expiry": c.expiry.isoformat(),
+                "settlement": c.settlement,
+                "strike": float(c.strike),
+                "type": c.type,
+                "multiplier": int(c.multiplier),
+                "oi": int(c.oi) if c.oi is not None else None,
+                "oi_date": c.oi_date,
+                "oi_basis": c.oi_basis,
+                "oi_source": c.oi_source,
+                "iv": float(c.iv) if c.iv is not None and math.isfinite(c.iv) else None,
+                "iv_source": c.iv_source,
+                "iv_ts": iso_z(c.iv_ts) if c.iv_ts is not None else None,
+                "iv_own": float(c.iv_own) if c.iv_own is not None and math.isfinite(c.iv_own) else None,
+                "iv_own_source": c.iv_own_source,
+            })
+        if not contracts_out:
+            return
+        payload = {
+            "v": _ETH_BASE_VERSION,
+            "ticker": ticker,
+            "as_of": iso_z(chain.as_of),
+            "valuation_ts": iso_z(chain.valuation),
+            "feed": chain.feed,
+            "oi_date": chain.oi_date,
+            "oi_source": chain.oi_source,
+            "oi_info": chain.oi_info or {},
+            "raw_hash": chain.raw_hash,
+            "spot": {
+                "price": float(chain.spot.price),
+                "ts": iso_z(chain.spot.ts),
+                "source": chain.spot.source,
+                "basis": chain.spot.basis,
+            },
+            "basis_anchors": anchors,
+            "contracts": contracts_out,
+        }
+        atomic_write_bytes(_eth_base_path(ticker), json.dumps(payload, separators=(",", ":")).encode("utf-8"))
+    except Exception as exc:  # noqa: BLE001 - display cache must never break the live map
+        log.warning("failed to persist ETH base chain for %s: %s", ticker, exc)
+
+
+def _persist_eth_basis_anchor(index: str, contract_symbol: str, basis: float, source: str, as_of: datetime) -> None:
+    """Update only basis_anchors inside an existing ETH base cache file when a fresh RTH anchor arrives."""
+    from gexlab.sources.base import atomic_write_bytes
+
+    path = _eth_base_path(index)
+    if config.is_demo() or not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("v") != _ETH_BASE_VERSION:
+            return
+        anchors = data.get("basis_anchors")
+        if not isinstance(anchors, dict):
+            anchors = {}
+        # Replace stale rolled contracts for this index.
+        data["basis_anchors"] = {
+            contract_symbol: {"basis": float(basis), "source": source, "as_of": iso_z(as_of)}
+        }
+        atomic_write_bytes(path, json.dumps(data, separators=(",", ":")).encode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return
+
+
+def _load_eth_base(ticker: str, cal: TradingCalendar | None, now: datetime) -> Chain | None:
+    """Load the persisted ETH base chain and restore its basis anchors if it still has unexpired positive OI."""
+    path = _eth_base_path(ticker)
+    if config.is_demo() or not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(data, dict) or data.get("v") != _ETH_BASE_VERSION:
+        return None
+    if str(data.get("ticker") or "").upper() != ticker.upper():
+        return None
+
+    anchors = data.get("basis_anchors")
+    if isinstance(anchors, dict):
+        for sym, val in anchors.items():
+            if not isinstance(val, dict):
+                continue
+            b = val.get("basis")
+            src = str(val.get("source") or "parity_fallback")
+            ts = _parse_iso_dt(val.get("as_of")) or now
+            if isinstance(b, (int, float)) and not isinstance(b, bool) and math.isfinite(b):
+                _record_eth_basis(ticker, str(sym), float(b), source=src, as_of=ts, persist=False)
+
+    spot_d = data.get("spot")
+    as_of = _parse_iso_dt(data.get("as_of"))
+    val_ts = _parse_iso_dt(data.get("valuation_ts")) or as_of
+    if not isinstance(spot_d, dict) or as_of is None or val_ts is None:
+        return None
+    spot_px = spot_d.get("price")
+    spot_ts = _parse_iso_dt(spot_d.get("ts")) or as_of
+    if not (isinstance(spot_px, (int, float)) and not isinstance(spot_px, bool) and math.isfinite(spot_px) and spot_px > 0):
+        return None
+
+    contracts: list[Contract] = []
+    for row in data.get("contracts") or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            exp = date.fromisoformat(str(row["expiry"]))
+            c = Contract(
+                symbol=str(row["symbol"]),
+                root=str(row["root"]),
+                expiry=exp,
+                settlement=str(row["settlement"]),
+                strike=float(row["strike"]),
+                type=str(row["type"]),
+                multiplier=int(row.get("multiplier") or 100),
+                oi=int(row["oi"]) if row.get("oi") is not None else None,
+                oi_date=row.get("oi_date"),
+                oi_basis=row.get("oi_basis"),
+                oi_source=row.get("oi_source"),
+                iv=float(row["iv"]) if row.get("iv") is not None else None,
+                iv_source=row.get("iv_source"),
+                iv_ts=_parse_iso_dt(row.get("iv_ts")),
+                iv_own=float(row["iv_own"]) if row.get("iv_own") is not None else None,
+                iv_own_source=row.get("iv_own_source"),
+                valid=True,
+            )
+        except Exception:  # noqa: BLE001
+            continue
+        contracts.append(c)
+
+    if not contracts:
+        return None
+    chain = Chain(
+        ticker=ticker.upper(),
+        as_of=as_of,
+        spot=Spot(
+            price=float(spot_px),
+            ts=spot_ts,
+            source=str(spot_d.get("source") or "schwab"),
+            basis=str(spot_d.get("basis") or "regular_close"),
+        ),
+        feed=str(data.get("feed") or "schwab"),
+        contracts=contracts,
+        oi_date=data.get("oi_date"),
+        raw_hash=data.get("raw_hash"),
+        valuation_ts=val_ts,
+        oi_source=data.get("oi_source"),
+        oi_info=dict(data.get("oi_info") or {}),
+    )
+    return chain if _is_usable_eth_base(chain, cal, now) else None
+
+
+def _record_eth_basis(
+    index: str,
+    contract_symbol: str,
+    basis: float | None,
+    *,
+    source: str,
+    as_of: datetime,
+    persist: bool = True,
+) -> None:
+    """Cache the latest valid basis per (index, contract_symbol). RTH close anchors take priority over fallback."""
+    if basis is None or not math.isfinite(basis):
+        return
+    key = (index.upper(), contract_symbol)
+    updated = False
+    with _ETH_LOCK:
+        # Drop any rolled/stale contract keys for this index so rollovers invalidate automatically.
+        for k in [k for k in _ETH_BASIS if k[0] == key[0] and k != key]:
+            del _ETH_BASIS[k]
+        prev = _ETH_BASIS.get(key)
+        if prev is not None and prev.get("source") == "rth_close_anchor" and source != "rth_close_anchor":
+            return
+        _ETH_BASIS[key] = {"basis": float(basis), "source": source, "as_of": as_of}
+        updated = True
+    if persist and updated and source == "rth_close_anchor" and key[0] in config.ETH_IMPLIED_TICKERS:
+        _persist_eth_basis_anchor(key[0], contract_symbol, float(basis), source, as_of)
+
+
+def _get_eth_basis(index: str, contract, base_spot: float, now: datetime, cal: TradingCalendar | None) -> tuple[float, str] | None:
+    """Return (basis, basis_source) for (index, contract.symbol), preferring RTH anchor then parity_block()."""
+    from gexlab import futures
+
+    key = (index.upper(), contract.symbol)
+    with _ETH_LOCK:
+        for k in [k for k in _ETH_BASIS if k[0] == key[0] and k != key]:
+            del _ETH_BASIS[k]
+        hit = _ETH_BASIS.get(key)
+    if hit is not None and math.isfinite(hit["basis"]):
+        return float(hit["basis"]), str(hit["source"])
+
+    # Fallback: compute parity basis once from Schwab quarterly AM quotes if available.
+    if not (schwab.connected() and not schwab.cooling_down(f"{index} futures")):
+        return None
+    try:
+        band = base_spot * config.FUTURES_STRIKE_BAND
+        spot, snaps = schwab.quarterly_quotes(index, contract.expiry, max(0.0, base_spot - band),
+                                              base_spot + band, now, cal)
+        payload = futures.alpaca_payload(index, spot, snaps, vendor="schwab")
+        par = futures.parity_block(contract, payload, now, cal)
+        if par.get("available") and par.get("basis") is not None and math.isfinite(par["basis"]):
+            basis = float(par["basis"])
+            _record_eth_basis(index, contract.symbol, basis, source="parity_fallback", as_of=now)
+            return basis, "parity_fallback"
+    except Exception:  # noqa: BLE001 - ETH basis fallback must never break closed-market view
+        return None
+    return None
+
+
+def _derive_eth_chain(base_chain: Chain, cal: TradingCalendar | None, now: datetime) -> Chain | None:
+    """Build a display-only ETH /ES-implied chain from the latest valid base chain without mutating or persisting it."""
+    from gexlab import futures
+
+    ticker = base_chain.ticker.upper()
+    if (not config.ETH_IMPLIED_ENABLED or config.is_demo() or ticker not in config.ETH_IMPLIED_TICKERS
+            or cal is None or cal.market_open(now)):
+        return None
+    if not schwab.connected() or schwab.cooling_down("ES_ETH"):
+        return None
+    base_spot = base_chain.spot.price if base_chain.spot is not None else 0.0
+    if not (math.isfinite(base_spot) and base_spot > 0) or not base_chain.contracts:
+        return None
+
+    using_persisted = False
+    if not _is_usable_eth_base(base_chain, cal, now):
+        persisted = _load_eth_base(ticker, cal, now)
+        if persisted is None:
+            log.info("ETH /ES-implied skipped for %s: no unexpired positive-OI base chain available", ticker)
+            return None
+        base_chain = persisted
+        base_spot = base_chain.spot.price
+        using_persisted = True
+
+    contract = futures.front_contract(ticker, ny_today(now))
+    basis_info = _get_eth_basis(ticker, contract, base_spot, now, cal)
+    if basis_info is None:
+        return None
+    basis, basis_source = basis_info
+
+    try:
+        used_sym, es_spot = schwab.futures_quote(contract.symbol, fallback="/ES", scope="ES_ETH")
+    except SourceError:
+        return None
+
+    age_s = (now - es_spot.ts).total_seconds()
+    if age_s > config.ETH_QUOTE_MAX_AGE_S or age_s < -60:
+        return None
+
+    implied_spx = round(es_spot.price - basis, 4)
+    if not (math.isfinite(implied_spx) and implied_spx > 0):
+        return None
+    if abs(implied_spx / base_spot - 1.0) > config.ETH_MAX_SPOT_DEV_FRAC:
+        return None
+
+    copied = [dataclasses.replace(c) for c in base_chain.contracts]
+    finalized = G.finalize(copied, implied_spx, now, cal)
+    if not finalized:
+        return None
+    band = config.COVERAGE_STRIKE_BAND + 1e-12
+    if not any(c.valid and (c.oi or 0) > 0 and abs(c.strike / implied_spx - 1.0) <= band for c in finalized):
+        log.info("ETH /ES-implied skipped for %s: no positive-OI contracts remain within +-10%% of %.2f", ticker, implied_spx)
+        return None
+
+    spot = Spot(price=implied_spx, ts=es_spot.ts, source="schwab_es_eth", basis="eth_es_implied")
+    eth_meta = {
+        "futures_symbol": used_sym,
+        "futures_price": round(es_spot.price, 2),
+        "basis": round(basis, 4),
+        "basis_source": basis_source,
+        "implied_spot": round(implied_spx, 2),
+        "quote_ts": iso_z(es_spot.ts),
+    }
+    base_note = (
+        f" Base OI/IV loaded from persisted RTH snapshot ({iso_z(base_chain.as_of)})."
+        if using_persisted
+        else ""
+    )
+    warnings = list(base_chain.warnings) + [
+        f"ETH / ES-implied mode: GEX recomputed from live {used_sym} minus {basis_source.replace('_', ' ')} "
+        f"basis ({basis:+.2f}) over frozen OI/IV (not live RTH option quotes).{base_note}"
+    ]
+    return dataclasses.replace(
+        base_chain,
+        as_of=now,
+        spot=spot,
+        contracts=finalized,
+        valuation_ts=now,
+        warnings=warnings,
+        session_mode="eth_es_implied",
+        eth_implied=eth_meta,
+    )
 
 
 def cached_chain(ticker: str) -> tuple[Chain, _Entry, bool]:
@@ -194,13 +553,37 @@ def cached_chain(ticker: str) -> tuple[Chain, _Entry, bool]:
                 if not config.is_demo():
                     _log_levels(ticker, ch)
                     heatmap.observe(ch)
+                    if ticker in config.ETH_IMPLIED_TICKERS:
+                        _save_eth_base(ch, get_calendar(ch.as_of), ch.as_of)
             except SourceError as ex:
                 if e is None:
                     raise
                 e.error = str(ex)
                 e.fetched = _time.time()          # do not hammer a failing vendor
         stale = (not config.is_demo()) and (utc_now() - e.last_success).total_seconds() > config.STALE_AFTER_S
-        return e.chain, e, stale
+        base_chain = e.chain
+
+    # Non-RTH ETH /ES-implied overlay (SPX only): never mutates _CHAINS or writes recorder/heatmap history.
+    if not config.is_demo() and ticker in config.ETH_IMPLIED_TICKERS and config.ETH_IMPLIED_ENABLED:
+        now = utc_now()
+        cal = get_calendar(now)
+        if cal is not None and not cal.market_open(now):
+            with _ETH_LOCK:
+                hit = _ETH_CHAINS.get(ticker)
+            if (hit is not None and (_time.time() - hit[0]) < config.ETH_QUOTE_TTL_S
+                    and hit[1] == base_chain.raw_hash):
+                return hit[2], e, False
+            derived = _derive_eth_chain(base_chain, cal, now)
+            if derived is not None:
+                with _ETH_LOCK:
+                    _ETH_CHAINS[ticker] = (_time.time(), base_chain.raw_hash, derived)
+                return derived, e, False
+            with _ETH_LOCK:
+                _ETH_CHAINS.pop(ticker, None)
+        else:
+            with _ETH_LOCK:
+                _ETH_CHAINS.pop(ticker, None)
+    return base_chain, e, stale
 
 
 # ---------------------------------------------------------------- formatting
@@ -333,7 +716,14 @@ def build_map(ticker: str, expiries: list[str] | None, signed: bool, positions: 
         has_vol = False
     pos = with_volume(sel, spot) if used == "oi_vol" else sel
 
-    key = (ticker, slot.fetched, tuple(sorted(exp_set)) if exp_set else None, used)
+    key = (
+        ticker,
+        slot.fetched,
+        tuple(sorted(exp_set)) if exp_set else None,
+        used,
+        chain.session_mode,
+        chain.as_of if chain.session_mode == "eth_es_implied" else None,
+    )
     cached = _LEVEL_CACHE.get(key)
     if cached is None:
         lv, _, _ = G.compute_levels(ticker, pos, spot)
@@ -379,8 +769,12 @@ def build_map(ticker: str, expiries: list[str] | None, signed: bool, positions: 
 
 
     kind = chain.feed
+    is_eth = chain.session_mode == "eth_es_implied" and chain.eth_implied is not None
+    session_mode = "eth_es_implied" if is_eth else ("rth" if market_open else "closed")
     val_label = None
-    if not market_open and not config.is_demo():
+    if is_eth:
+        val_label = "ETH · /ES-implied (frozen OI/IV)"
+    elif not market_open and not config.is_demo():
         try:
             at_close = chain.valuation == cal.last_close(now)
         except ValueError:
@@ -388,6 +782,8 @@ def build_map(ticker: str, expiries: list[str] | None, signed: bool, positions: 
         val_label = valuation_label(chain.valuation, at_close)
     if config.is_demo():
         label = config.FEED_LABELS["demo"]
+    elif is_eth:
+        label = f"ETH · {chain.eth_implied['futures_symbol']}-implied SPX (Schwab)"
     elif stale:
         label = "Stale: no successful refresh in 3 min"
     elif not market_open:
@@ -443,13 +839,15 @@ def build_map(ticker: str, expiries: list[str] | None, signed: bool, positions: 
         "spot": {"price": spot, "ts": iso_z(chain.spot.ts), "source": chain.spot.source,
                  "basis": chain.spot.basis},
         "valuation": {"ts": iso_z(chain.valuation),
-                      "basis": "session_close" if val_label and val_label.endswith(" close") else "quote_time",
+                      "basis": "eth_es_implied" if is_eth else ("session_close" if val_label and val_label.endswith(" close") else "quote_time"),
                       "label": val_label},
         "feed": {"kind": kind, "label": label, "stale": stale, "market_open": market_open,
-                 "last_success": iso_z(slot.last_success),
-                 "data_ts": iso_z(chain.source_ts or chain.spot.ts),
-                 "data_age_s": (round((now - (chain.source_ts or chain.spot.ts)).total_seconds(), 1)
-                                if (chain.source_ts or chain.spot.ts) is not None and not config.is_demo() else None)},
+                 "session_mode": session_mode,
+                 "eth_implied": chain.eth_implied if is_eth else None,
+                 "last_success": iso_z(chain.as_of if is_eth else slot.last_success),
+                 "data_ts": (chain.eth_implied["quote_ts"] if is_eth else iso_z(chain.source_ts or chain.spot.ts)),
+                 "data_age_s": (round((now - (chain.spot.ts if is_eth else (chain.source_ts or chain.spot.ts))).total_seconds(), 1)
+                                if (chain.spot.ts if is_eth else (chain.source_ts or chain.spot.ts)) is not None and not config.is_demo() else None)},
         "oi_date": chain.oi_date,
         "oi_source": _oi_source_payload(chain),
         "oi_freshness": oi_fresh,
@@ -1003,6 +1401,8 @@ def invalidate_chains(tickers: list[str] | None = None) -> None:
     for t in [x.upper() for x in (tickers if tickers is not None else {*_CHAINS, *_LOCKS})]:
         with _LOCKS.setdefault(t, threading.Lock()):
             _CHAINS.pop(t, None)
+        with _ETH_LOCK:
+            _ETH_CHAINS.pop(t, None)
 
 
 def _use_schwab(ticker: str) -> tuple[bool, str | None]:
@@ -1161,10 +1561,15 @@ def futures_view(ticker: str, override_price: float | None = None, override_basi
             band = (S or 0) * config.FUTURES_STRIKE_BAND
             spot, snaps = schwab.quarterly_quotes(index, c.expiry, (S - band) if S else 0.0,
                                                   (S + band) if S else float("inf"), now, cal)
-            return futures.build(ticker, now=now, cal=cal, market_open=cal.market_open(now),
-                                 payload=futures.alpaca_payload(index, spot, snaps, vendor="schwab"),
-                                 trade_at=trade_at, latest_trade=latest, override_price=override_price,
-                                 override_basis=override_basis)
+            res = futures.build(ticker, now=now, cal=cal, market_open=cal.market_open(now),
+                                payload=futures.alpaca_payload(index, spot, snaps, vendor="schwab"),
+                                trade_at=trade_at, latest_trade=latest, override_price=override_price,
+                                override_basis=override_basis)
+            if res.get("parity", {}).get("available") and res["parity"].get("basis") is not None:
+                _record_eth_basis(index, c.symbol, res["parity"]["basis"],
+                                  source="rth_close_anchor" if cal.market_open(now) else "parity_fallback",
+                                  as_of=now)
+            return res
         except SourceError as e:
             log.warning("Schwab futures quotes for %s failed, using the fallback source: %s", index, e)
     if index in config.ALPACA_INDEX:

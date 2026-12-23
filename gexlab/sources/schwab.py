@@ -580,6 +580,61 @@ def quarterly_quotes(index: str, expiry, lo: float, hi: float, as_of: datetime,
     return spot, snaps
 
 
+def futures_quote(symbol: str, *, fallback: str | None = "/ES", scope: str = "ES_ETH") -> tuple[str, Spot]:
+    """Fetch a live futures quote from Schwab (e.g. /ESZ26, falling back to /ES).
+
+    Uses an isolated cooldown bucket (`scope`) so a missing futures entitlement or
+    GTH maintenance gap never triggers cooldown on regular option chains.
+    """
+    if cooling_down(scope):
+        raise SourceError(last_error(scope) or "Schwab futures quote is cooling down after a failure")
+    candidates = [symbol]
+    if fallback and fallback != symbol:
+        candidates.append(fallback)
+    last_err = "Schwab returned no usable futures quote"
+    try:
+        client = _client(_creds_or_raise())
+        for sym in candidates:
+            r = client.quotes(sym, fields="quote")
+            if r.status_code == 401:
+                _drop_client()
+                raise AuthRequired(f"Schwab rejected the sign-in (401). {SIGN_IN_HINT}", status=401)
+            if r.status_code != 200:
+                last_err = f"Schwab quotes for {sym} answered {r.status_code}"
+                continue
+            try:
+                body = r.json() or {}
+            except ValueError:
+                last_err = f"Schwab quotes for {sym} returned invalid JSON"
+                continue
+            entry = body.get(sym) or body.get(sym.upper())
+            if entry is None and isinstance(body, dict) and len(body) == 1:
+                entry = next(iter(body.values()))
+            q = (entry or {}).get("quote") if isinstance(entry, dict) else None
+            if not isinstance(q, dict):
+                last_err = f"Schwab returned no quote block for {sym}"
+                continue
+            bid, ask = _num(q.get("bidPrice")), _num(q.get("askPrice"))
+            mid = 0.5 * (bid + ask) if bid and ask and bid > 0 and ask > 0 and ask >= bid else None
+            px = _num(q.get("mark")) or _num(q.get("lastPrice")) or mid
+            ts = max([t for t in (_ms(q.get("quoteTime")), _ms(q.get("tradeTime"))) if t is not None], default=None)
+            if px is None or px <= 0 or ts is None:
+                last_err = f"Schwab quote for {sym} lacked a live price or timestamp"
+                continue
+            spot = Spot(price=float(px), ts=ts, source="schwab_es_eth", basis="eth_es_implied")
+            _ok(scope, ts)
+            return sym, spot
+    except SourceError as e:
+        _fail(scope, str(e))
+        raise
+    except Exception as e:  # noqa: BLE001
+        msg = f"Schwab futures quote failed ({type(e).__name__})"
+        _fail(scope, msg)
+        raise SourceError(msg) from None
+    _fail(scope, last_err)
+    raise SourceError(last_err)
+
+
 # ---------------------------------------------------------------- browser sign-in (the Data sources panel)
 
 def login_url() -> str:

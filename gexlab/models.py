@@ -92,6 +92,8 @@ class Chain:
                                           # None = as_of (demo fixtures, older callers)
     index_ts: datetime | None = None    # Cboe index chains: the index value's own market-data time (Cboe's
                                         # last_trade_time, about 15 min before source_ts); None for other feeds
+    session_mode: str | None = None     # None/rth | eth_es_implied (display-only non-RTH derived chain)
+    eth_implied: dict | None = None     # ETH /ES-implied metadata when session_mode == "eth_es_implied"
 
     @property
     def valuation(self) -> datetime:

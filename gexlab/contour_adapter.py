@@ -373,6 +373,10 @@ def analyze_chain(
             "aggregation": stats,
         }
     )
+    if chain.session_mode is not None:
+        payload["session_mode"] = chain.session_mode
+    if chain.eth_implied is not None:
+        payload["eth_implied"] = chain.eth_implied
     return payload
 
 
@@ -520,7 +524,7 @@ def matrix_from_chain(
         min_exp = max_exp = None
         min_dte = max_dte = None
 
-    return {
+    out: dict[str, Any] = {
         "ticker": data["ticker"],
         "session_date_et": session_str,
         "generated_at": generated_at,
@@ -548,6 +552,11 @@ def matrix_from_chain(
         "max_abs_row_total": max_abs_row_total,
         "aggregation": stats,
     }
+    if chain.session_mode is not None:
+        out["session_mode"] = chain.session_mode
+    if chain.eth_implied is not None:
+        out["eth_implied"] = chain.eth_implied
+    return out
 
 
 def matrix_for_ticker(

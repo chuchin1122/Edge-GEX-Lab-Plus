@@ -216,6 +216,11 @@ p {
 .dot.closed {
   background: var(--muted-2);
 }
+.dot.eth {
+  background: #2fe6ff;
+  box-shadow: 0 0 8px rgba(47, 230, 255, 0.55);
+  animation: pulse 2.4s ease-in-out infinite;
+}
 @keyframes pulse {
   0%,
   100% {

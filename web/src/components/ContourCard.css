@@ -103,6 +103,11 @@
   border-color: var(--line-2, #2a2235);
 }
 
+.ct-badge.eth {
+  color: #2fe6ff;
+  border-color: rgba(47, 230, 255, 0.45);
+}
+
 .ct-wall-val {
   display: inline-flex;
   align-items: center;

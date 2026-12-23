@@ -238,6 +238,15 @@ export interface OiSource {
   payload_ts: string | null;
 }
 
+export interface EthImpliedInfo {
+  futures_symbol: string;
+  futures_price: number;
+  basis: number;
+  basis_source: string;
+  implied_spot: number;
+  quote_ts: string;
+}
+
 export interface GexMap {
   ticker: string;
   /** the positions switch: asked for, and really used ("oi" when there is no volume for today yet) */
@@ -247,11 +256,21 @@ export interface GexMap {
   as_of: string;
   model_version: string;
   /** basis: last_trade (in session), regular_close (market closed: official session close), payload (Cboe),
-   *  prior_close (Cboe with the market open but the index value from before today's open; ts is the index's own time). */
-  spot: { price: number; ts: string; source: string; basis?: "last_trade" | "regular_close" | "payload" | "prior_close" | "parity" };
+   *  prior_close (Cboe with the market open but the index value from before today's open; ts is the index's own time),
+   *  eth_es_implied (non-RTH ETH derived from live /ES minus basis). */
+  spot: { price: number; ts: string; source: string; basis?: "last_trade" | "regular_close" | "payload" | "prior_close" | "parity" | "eth_es_implied" };
   /** The one clock T is measured from. label is set only when the market is closed. */
-  valuation?: { ts: string; basis: "quote_time" | "session_close"; label: string | null };
-  feed: { kind: FeedKind; label: string; stale: boolean; market_open: boolean; last_success: string | null; data_ts?: string | null };
+  valuation?: { ts: string; basis: "quote_time" | "session_close" | "eth_es_implied"; label: string | null };
+  feed: {
+    kind: FeedKind;
+    label: string;
+    stale: boolean;
+    market_open: boolean;
+    session_mode?: "rth" | "eth_es_implied" | "closed";
+    eth_implied?: EthImpliedInfo | null;
+    last_success: string | null;
+    data_ts?: string | null;
+  };
   oi_date: string | null;
   /** Open interest vendor (model 1.1). kind cboe for SPX/NDX and, unless Cboe failed, for SPY, QQQ and stocks; label is
    *  "OI: Cboe (prior session, inferred)", "OI: Cboe (matches Alpaca, Oct 15)" or "OI: Alpaca (Oct 15)". null in demo. */
@@ -832,6 +851,8 @@ export interface ContourView {
   };
   freshness?: "fresh" | "stale" | "unknown" | string;
   stale?: boolean;
+  session_mode?: string;
+  eth_implied?: EthImpliedInfo | null;
   unit?: string;
   aggregation?: {
     warnings?: string[];
@@ -858,6 +879,8 @@ export interface ContourMatrixData {
   spot?: number;
   freshness?: "fresh" | "stale" | "unknown" | string;
   stale?: boolean;
+  session_mode?: string;
+  eth_implied?: EthImpliedInfo | null;
   feed?: FeedKind | string;
   unit?: string;
   range_pct?: number;

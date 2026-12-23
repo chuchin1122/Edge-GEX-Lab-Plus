@@ -356,3 +356,10 @@ FUTURES_BASIS_WINDOW_S = 300     # The parity basis shown is the median over the
                                  # 12:15:59 ET) gave 187.86 and 193.26, because NDX option spreads run 30 to 50 points and the
                                  # per-strike forwards bounce about 4 points; SPX strikes agreed within 0.3. The true basis
                                  # only decays with carry (about 0.7 point a day on Dec SPX), so 5 minutes loses nothing real.
+
+# ---------------------------------------------------------------- ETH / ES-implied (non-RTH display refresh, SPX only)
+ETH_IMPLIED_ENABLED = os.getenv("GEXLAB_ETH_IMPLIED", "1").strip().lower() not in ("0", "false", "no", "off")
+ETH_IMPLIED_TICKERS = {"SPX"}    # First release covers SPX via /ES front contract only.
+ETH_QUOTE_TTL_S = 30             # Refresh /ES quote and recompute ETH-derived chain at most every 30 s.
+ETH_QUOTE_MAX_AGE_S = 180        # Ignore stale /ES quotes (CME maintenance / weekend) and fall back to closed view.
+ETH_MAX_SPOT_DEV_FRAC = 0.15     # Reject implied SPX deviating > 15% from base chain spot.

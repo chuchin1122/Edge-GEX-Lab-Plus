@@ -67,6 +67,8 @@ export default function ContourCard({
   const isOiZeroSource = Boolean(!isVolFallback && d?.positions === "oi" && d?.aggregation?.oi_all_zero);
   const fallbackCellCount = d?.aggregation?.volume_fallback_cells ?? 0;
   const hasPartialVolFallback = Boolean(!isVolFallback && fallbackCellCount > 0);
+  const ethImplied = d?.session_mode === "eth_es_implied" ? (d.eth_implied ?? null) : null;
+  const isEthImplied = Boolean(ethImplied);
   const wall = d?.key_levels?.dominant_wall ?? null;
   const unit = d?.unit ?? "usd_per_1pct_move";
   const posText = positionNote(d?.formation_position);
@@ -153,6 +155,16 @@ export default function ContourCard({
           ) : d ? (
             <>
               <div className="ct-badges">
+                {isEthImplied && ethImplied && (
+                  <DarkTip
+                    text={`ETH / ES-implied mode (non-RTH): live ${ethImplied.futures_symbol} (${ethImplied.futures_price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) minus ${ethImplied.basis_source.replace(/_/g, " ")} basis (${ethImplied.basis >= 0 ? "+" : ""}${ethImplied.basis.toFixed(2)}) = implied SPX ${ethImplied.implied_spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Recomputed over frozen OI/IV (not live RTH option quotes).`}
+                    clickToggle
+                  >
+                    <span className="ct-badge eth" tabIndex={0}>
+                      ETH · {ethImplied.futures_symbol}-implied
+                    </span>
+                  </DarkTip>
+                )}
                 <span className={`ct-badge ${d.stale ? "warn" : "ok"}`}>
                   {d.stale ? "Cache expired (stale)" : "Cache ok (not stale)"}
                 </span>
