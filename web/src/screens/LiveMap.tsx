@@ -4,6 +4,7 @@ import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDri
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
 import ContourCard from "../components/ContourCard";
 import GuidancePanel from "../components/GuidancePanel";
+import SplitView from "../components/SplitView";
 import VolPanel from "../components/VolPanel";
 import { HeatPanel, POS_NOTE, PositionsSwitch, VIEW_OPTIONS, readView, storeView, usePositions, type MapView } from "../components/HeatViews";
 import { DarkTip, Drawer, ErrorState, Icon, Lead, Panel, Seg, Skeleton, usePresent, useTopMeta } from "../components/ui";
@@ -429,6 +430,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const viewTabs = <Seg label="Chart view" value={view} onChange={setView} options={VIEW_OPTIONS.map((o) => ({ value: o.value, label: o.label, title: o.title }))} />;
   const heatTitle: Record<Exclude<MapView, "map">, string> = {
     board: "GEX by strike and expiry",
+    split: "Matrix & Dealer K-line split",
     session: "GEX by strike through the session",
     profiles: "GEX and charm profiles",
     pane: "Price beside GEX",
@@ -436,10 +438,38 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   };
 
   // Candle views zoom to the day by default; a picked range shows exactly those strikes.
-  const candleView = view !== "map" && view !== "board" && view !== "vol";
-  const chartPanel = view === "vol" ? (
+  const candleView = view !== "map" && view !== "board" && view !== "vol" && view !== "split";
+  const chartPanel = view === "split" ? (
     <Panel
-      className="chart-panel"
+      className="chart-panel sv-sticky-panel"
+      title={
+        <>
+          {viewTabs} <span style={{ marginLeft: 10 }}>{heatTitle.split}</span>
+        </>
+      }
+      right={
+        <Seg
+          label="Strike range"
+          value={String(rangePct)}
+          onChange={(v) => setRange(Number(v))}
+          options={RANGES.map((r) => ({ value: String(r), label: `±${r}%`, title: `Strikes within ${r}% of spot` }))}
+        />
+      }
+    >
+      <SplitView
+        ticker={ticker}
+        positions={positions}
+        rangePct={rangePct}
+        selectedExpiries={selKey.split(",").filter(Boolean)}
+        fut={conv}
+        height={chartH}
+        refreshKey={m?.as_of ?? null}
+        volDrift={m?.vol_drift ?? null}
+      />
+    </Panel>
+  ) : view === "vol" ? (
+    <Panel
+      className="chart-panel vp-sticky-panel"
       title={
         <>
           {viewTabs} <span style={{ marginLeft: 10 }}>{heatTitle.vol}</span>

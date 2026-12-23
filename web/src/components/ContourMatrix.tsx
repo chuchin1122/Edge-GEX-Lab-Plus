@@ -168,6 +168,9 @@ export default function ContourMatrix({
   height,
   refreshKey,
   volDrift = null,
+  highlightedStrike = null,
+  onStrikeHover,
+  onStrikeClick,
 }: {
   ticker: string;
   positions: HeatPositions;
@@ -177,6 +180,9 @@ export default function ContourMatrix({
   height: number;
   refreshKey: string | null;
   volDrift?: VolDrift | null;
+  highlightedStrike?: number | null;
+  onStrikeHover?: (strike: number | null) => void;
+  onStrikeClick?: (strike: number) => void;
 }) {
   const [metric, setMetricState] = useState<MetricMode>(readMetric);
   const [scale, setScaleState] = useState<ScaleMode>(() => (readMetric() === "vex" ? "diverging" : readScale()));
@@ -835,7 +841,7 @@ export default function ContourMatrix({
         </div>
       </div>
 
-      <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 62) }} onMouseLeave={() => setHover(null)}>
+      <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 62) }} onMouseLeave={() => { setHover(null); onStrikeHover?.(null); }}>
         <div className={`cm-refresh-line${isRefreshing ? " is-syncing" : ""}`} aria-hidden="true" />
         <table>
           <thead>
@@ -864,8 +870,16 @@ export default function ContourMatrix({
           <tbody>
             {strikes.map((k, i) => {
               const er = evoByStrike.get(Math.round(k * 10000) / 10000);
+              const isLinked = highlightedStrike != null && Math.abs(highlightedStrike - k) < 1e-4;
+              const rowCls = `${i === spotIdx ? "cm-spot" : ""}${isLinked ? " cm-row-linked" : ""}`.trim();
               return (
-              <tr key={k} className={i === spotIdx ? "cm-spot" : ""}>
+              <tr
+                key={k}
+                className={rowCls}
+                onMouseEnter={onStrikeHover ? () => onStrikeHover(k) : undefined}
+                onClick={onStrikeClick ? () => onStrikeClick(k) : undefined}
+                style={onStrikeClick ? { cursor: "pointer" } : undefined}
+              >
                 <td className="k">
                   {fut ? futPx(toFut(k, fut)) : fmtStrike(k)}
                   {i === spotIdx && <span className="hb-lbl sp">SPOT {spotText}</span>}

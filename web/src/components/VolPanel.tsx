@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api } from "../api/client";
 import type { VolSkewPoint, VolSurfacePoint, VolSurfaceView } from "../api/types";
-import { useAsync } from "../lib/hooks";
+import { useAsync, useMeasure } from "../lib/hooks";
 import { DarkTip } from "./ui";
 import "./VolPanel.css";
 
@@ -28,12 +28,13 @@ function TermStructureChart({
   rv20: number | null | undefined;
 }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [svgWrapRef, svgSize] = useMeasure<HTMLDivElement>();
   if (points.length === 0) {
     return <div className="vp-empty">No usable ATM IV expiries in cached chain.</div>;
   }
 
-  const W = 520;
-  const H = 200;
+  const W = Math.max(280, Math.floor(svgSize.width || 520));
+  const H = Math.max(200, Math.floor(svgSize.height || 260));
   const padL = 44;
   const padR = 16;
   const padT = 16;
@@ -69,6 +70,7 @@ function TermStructureChart({
             ? `Dashed amber line: RV20 ${rv20.toFixed(2)}%`
             : "Hover a point to inspect expiry ATM IV."}
       </div>
+      <div className="vp-svg-wrap" ref={svgWrapRef}>
       <svg className="vp-svg" viewBox={`0 0 ${W} ${H}`} onMouseLeave={() => setHoverIdx(null)}>
         {yTicks.map((t) => (
           <g key={t}>
@@ -105,28 +107,30 @@ function TermStructureChart({
                 stroke="#0d1117"
                 strokeWidth={1.5}
               />
-              <text x={cx} y={H - 10} textAnchor="middle" className="vp-axis-text">
+              <text x={cx} y={H - 12} textAnchor="middle" className="vp-axis-text">
                 {shortDate(p.expiry)}
               </text>
-              <text x={cx} y={H - 0} textAnchor="middle" className="vp-axis-text" style={{ fontSize: 8.5, fill: "#64748b" }}>
+              <text x={cx} y={H - 2} textAnchor="middle" className="vp-axis-text" style={{ fontSize: 8.5, fill: "#64748b" }}>
                 {p.dte_days < 1 ? `${Math.round(p.dte_days * 24)}h` : `${Math.round(p.dte_days)}d`}
               </text>
             </g>
           );
         })}
       </svg>
+      </div>
     </>
   );
 }
 
 function SkewChart({ points }: { points: VolSkewPoint[] }) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [svgWrapRef, svgSize] = useMeasure<HTMLDivElement>();
   if (points.length === 0) {
     return <div className="vp-empty">No non-0DTE expiries with usable 25Δ call &amp; put quotes.</div>;
   }
 
-  const W = 520;
-  const H = 200;
+  const W = Math.max(280, Math.floor(svgSize.width || 520));
+  const H = Math.max(200, Math.floor(svgSize.height || 260));
   const padL = 44;
   const padR = 16;
   const padT = 16;
@@ -151,6 +155,7 @@ function SkewChart({ points }: { points: VolSkewPoint[] }) {
           ? `${active.expiry} (${active.dte_days.toFixed(1)}d)  Skew ${fmtSignedPts(active.skew_pts, 2)}  P25 ${active.put_25d_iv_pct.toFixed(1)}% / C25 ${active.call_25d_iv_pct.toFixed(1)}%`
           : "Positive = 25Δ Put IV richer than 25Δ Call IV (0DTE excluded)."}
       </div>
+      <div className="vp-svg-wrap" ref={svgWrapRef}>
       <svg className="vp-svg" viewBox={`0 0 ${W} ${H}`} onMouseLeave={() => setHoverIdx(null)}>
         {[yMin, 0, yMax].map((t) => (
           <g key={t}>
@@ -185,16 +190,17 @@ function SkewChart({ points }: { points: VolSkewPoint[] }) {
                 fill={isPos ? (isHot ? "#c084fc" : "#a855f7") : isHot ? "#5eead4" : "#14b8a6"}
                 fillOpacity={isHot ? 0.95 : 0.78}
               />
-              <text x={cx} y={H - 10} textAnchor="middle" className="vp-axis-text">
+              <text x={cx} y={H - 12} textAnchor="middle" className="vp-axis-text">
                 {shortDate(p.expiry)}
               </text>
-              <text x={cx} y={H - 0} textAnchor="middle" className="vp-axis-text" style={{ fontSize: 8.5, fill: "#64748b" }}>
+              <text x={cx} y={H - 2} textAnchor="middle" className="vp-axis-text" style={{ fontSize: 8.5, fill: "#64748b" }}>
                 {Math.round(p.dte_days)}d
               </text>
             </g>
           );
         })}
       </svg>
+      </div>
     </>
   );
 }
@@ -364,7 +370,7 @@ export default function VolPanel({
       </div>
 
       {skew.length > 0 && (
-        <div className="vp-card">
+        <div className="vp-card vp-card-table">
           <div className="vp-card-head">
             <span className="vp-card-title">Expiry Skew Breakdown</span>
             <span className="vp-card-meta">Non-0DTE contracts</span>

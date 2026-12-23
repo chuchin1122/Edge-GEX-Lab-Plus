@@ -1,12 +1,31 @@
+.vp-sticky-panel {
+  align-self: start;
+}
+
+@media (min-width: 1181px) {
+  .vp-sticky-panel {
+    position: sticky;
+    top: 12px;
+  }
+}
+
 .vp-wrap {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
   padding: 12px;
   color: var(--text, #e8ecf4);
+  height: clamp(560px, calc(100vh - 185px), 920px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(160, 170, 195, 0.28) transparent;
+}
+
+@media (max-width: 1024px) {
+  .vp-wrap {
+    height: auto;
+    min-height: 560px;
+  }
 }
 
 .vp-wrap::-webkit-scrollbar {
@@ -23,6 +42,7 @@
 }
 
 .vp-status-bar {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -65,6 +85,7 @@
 }
 
 .vp-kpis {
+  flex-shrink: 0;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 10px;
@@ -132,6 +153,8 @@
 }
 
 .vp-grid {
+  flex: 1 1 0;
+  min-height: 260px;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
@@ -139,6 +162,7 @@
 
 @media (max-width: 1024px) {
   .vp-grid {
+    flex: none;
     grid-template-columns: 1fr;
   }
 }
@@ -152,6 +176,23 @@
   flex-direction: column;
   gap: 8px;
   min-width: 0;
+  min-height: 0;
+}
+
+.vp-grid > .vp-card {
+  height: 100%;
+  min-height: 260px;
+}
+
+.vp-card-table {
+  flex-shrink: 0;
+}
+
+.vp-svg-wrap {
+  flex: 1 1 0;
+  min-height: 200px;
+  position: relative;
+  overflow: hidden;
 }
 
 .vp-card-head {
@@ -177,7 +218,7 @@
 
 .vp-svg {
   width: 100%;
-  height: 210px;
+  height: 100%;
   display: block;
 }
 
@@ -205,8 +246,12 @@
 
 .vp-table-wrap {
   overflow-x: auto;
+  overflow-y: auto;
+  max-height: 180px;
   border-top: 1px solid rgba(148, 163, 184, 0.1);
   padding-top: 6px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(160, 170, 195, 0.28) transparent;
 }
 
 .vp-table {
