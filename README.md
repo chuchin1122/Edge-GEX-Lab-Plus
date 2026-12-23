@@ -1,8 +1,8 @@
-> **Edge-GEX-Lab-Plus (Community Fork)**
+> **Edge-Greeks-Lab (Community Fork)**
 >
 > Enhanced fork of [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) preserving the original GEX engine, `is_eligible()` gates, storage schemas, and default Live Map / Guidance views while adding read-only structural analytics, VEX & alignment visualization, intraday evolution, and SPX non-RTH refresh.
 
-## What's New in Edge-GEX-Lab-Plus
+## What's New in Edge-Greeks-Lab
 
 Compared with upstream `simonro/Edge-GEX-Lab` (`d606559`), this fork adds 22 commits focused on dealer-positioning structure and matrix-based inspection without modifying core GEX calculations (`contract_gex()`, `finalize()`, `is_eligible()`, `coverage()`).
 
