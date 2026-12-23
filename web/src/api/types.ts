@@ -899,6 +899,15 @@ export interface ContourMatrixData {
   row_totals?: (number | null)[];
   max_abs_cell?: number;
   max_abs_row_total?: number;
+  vex_unit?: string;
+  vex_min_t_hours?: number;
+  vex_cells?: (number | null)[][];
+  vex_row_totals?: (number | null)[];
+  max_abs_vex_cell?: number;
+  max_abs_vex_row_total?: number;
+  align_cells?: ("aligned_pos" | "aligned_neg" | "diverged" | "neutral" | null)[][];
+  iv_cells?: (number | null)[][];
+  cell_vex_clamped?: boolean[][];
   aggregation?: {
     total_contracts?: number;
     valid_contracts?: number;

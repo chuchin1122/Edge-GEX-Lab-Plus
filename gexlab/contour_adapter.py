@@ -23,11 +23,16 @@ from collections import Counter, defaultdict
 from datetime import date, datetime, timezone
 from typing import Any
 
+from gexlab.engine import bsm
 from gexlab.engine.calendar import NY, iso_z
 from gexlab.models import Chain, Contract
 
 SOURCE_NAME = "nightwatch-contour"
 GEX_UNIT = "usd_per_1pct_move"
+VEX_UNIT = "usd_per_1vol_pt"
+VEX_MIN_T_H = 0.5
+VEX_MIN_T_YEARS = VEX_MIN_T_H / (365.0 * 24.0)
+ALIGN_REL_FLOOR = 0.02
 VALID_POSITIONS = ("oi", "oi_vol")
 
 
@@ -151,6 +156,10 @@ def _build_snapshot_with_cells(
     dict[tuple[float, str], int],
     dict[tuple[float, str], int],
     bool,
+    dict[tuple[float, str], float],
+    dict[tuple[float, str], float],
+    dict[tuple[float, str], float],
+    dict[tuple[float, str], bool],
 ]:
     if positions not in VALID_POSITIONS:
         raise ValueError(f"positions must be one of {', '.join(VALID_POSITIONS)}")
@@ -198,6 +207,12 @@ def _build_snapshot_with_cells(
             )
 
     totals: dict[tuple[float, str], float] = defaultdict(float)
+    vex_totals: dict[tuple[float, str], float] = defaultdict(float)
+    iv_w_sum: dict[tuple[float, str], float] = defaultdict(float)
+    iv_w_tot: dict[tuple[float, str], float] = defaultdict(float)
+    iv_eq_sum: dict[tuple[float, str], float] = defaultdict(float)
+    iv_eq_cnt: dict[tuple[float, str], int] = defaultdict(int)
+    vex_clamped_cells: dict[tuple[float, str], bool] = defaultdict(bool)
     seen_valid_symbols: set[str] = set()
     skip_reasons: Counter[str] = Counter()
 
@@ -205,6 +220,7 @@ def _build_snapshot_with_cells(
     valid_contracts = 0
     skipped_invalid = 0
     duplicate_contracts = 0
+    spot_f = float(spot)
 
     for c in contracts:
         if not c.valid:
@@ -234,6 +250,27 @@ def _build_snapshot_with_cells(
         key = (float(c.strike), c.expiry.isoformat())
         totals[key] += float(c.gex)
         valid_contracts += 1
+
+        # Compute VEX using the exact same effective position count (`c.oi`),
+        # which already reflects `OI + volume` when `positions == "oi_vol"`.
+        c_t = c.T
+        c_iv = c.iv
+        c_pos = float(c.oi or 0) if isinstance(c.oi, (int, float)) and not isinstance(c.oi, bool) and c.oi > 0 else 0.0
+        c_mult = float(c.multiplier) if _is_positive_finite(c.multiplier) else 100.0
+        sign = 1.0 if c.type == "call" else -1.0
+        if isinstance(c_t, (int, float)) and not isinstance(c_t, bool) and math.isfinite(c_t) and 0 < c_t < VEX_MIN_T_YEARS:
+            vex_clamped_cells[key] = True
+        if _is_positive_finite(c_t) and _is_positive_finite(c_iv):
+            va = bsm.vanna(spot_f, float(c.strike), float(c_t), 0.0, float(c_iv), 0.0, min_t_years=VEX_MIN_T_YEARS)
+            vex_totals[key] += sign * va * c_pos * c_mult * spot_f * 0.01
+        else:
+            vex_totals[key] += 0.0
+        if _is_positive_finite(c_iv):
+            iv_eq_sum[key] += float(c_iv)
+            iv_eq_cnt[key] += 1
+            if c_pos > 0:
+                iv_w_sum[key] += float(c_iv) * c_pos
+                iv_w_tot[key] += c_pos
 
     cells = [
         {"strike_usd": strike, "expiration": expiry, "net_dealer_gex_usd": net}
@@ -285,7 +322,23 @@ def _build_snapshot_with_cells(
         "volume_fallback": volume_fallback,
         "volume_fallback_cells": volume_fallback_cells,
     }
-    return snapshot, stats, raw_cell_oi, raw_cell_vol_applied, volume_used
+    iv_cells_map: dict[tuple[float, str], float] = {}
+    for key in totals:
+        if iv_w_tot.get(key, 0.0) > 0:
+            iv_cells_map[key] = round(iv_w_sum[key] / iv_w_tot[key], 6)
+        elif iv_eq_cnt.get(key, 0) > 0:
+            iv_cells_map[key] = round(iv_eq_sum[key] / iv_eq_cnt[key], 6)
+
+    return (
+        snapshot,
+        stats,
+        raw_cell_oi,
+        raw_cell_vol_applied,
+        volume_used,
+        vex_totals,
+        iv_cells_map,
+        vex_clamped_cells,
+    )
 
 
 def _build_snapshot(
@@ -295,7 +348,7 @@ def _build_snapshot(
     data_freshness_seconds: float | None = None,
     allow_volume: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    snapshot, stats, _, _, _ = _build_snapshot_with_cells(
+    snapshot, stats, _, _, _, _, _, _ = _build_snapshot_with_cells(
         chain,
         positions=positions,
         data_freshness_seconds=data_freshness_seconds,
@@ -446,7 +499,16 @@ def matrix_from_chain(
     ):
         raise ValueError("range_pct must be > 0 and <= 10.")
 
-    snapshot, stats, raw_cell_oi, raw_cell_vol_applied, volume_used = _build_snapshot_with_cells(
+    (
+        snapshot,
+        stats,
+        raw_cell_oi,
+        raw_cell_vol_applied,
+        volume_used,
+        vex_totals,
+        iv_cells_map,
+        vex_clamped_map,
+    ) = _build_snapshot_with_cells(
         chain,
         positions=positions,
         data_freshness_seconds=data_freshness_seconds,
@@ -476,42 +538,89 @@ def matrix_from_chain(
     clipped_strikes = len(all_strikes) - len(strikes)
 
     cells: list[list[float | None]] = []
+    vex_cells: list[list[float | None]] = []
+    iv_cells: list[list[float | None]] = []
+    cell_vex_clamped: list[list[bool]] = []
     cell_vol_fallback: list[list[bool]] = []
     row_totals: list[float | None] = []
+    vex_row_totals: list[float | None] = []
     max_abs_cell = 0.0
     max_abs_row_total = 0.0
+    max_abs_vex_cell = 0.0
+    max_abs_vex_row_total = 0.0
     visible_volume_fallback_cells = 0
 
     for k in strikes:
         row: list[float | None] = []
+        v_row: list[float | None] = []
+        iv_row: list[float | None] = []
+        vc_row: list[bool] = []
         fb_row: list[bool] = []
         total = 0.0
+        v_total = 0.0
         has_any = False
         for exp in expirations:
-            val = grid.get((k, exp))
+            key = (k, exp)
+            val = grid.get(key)
             row.append(val)
             is_fb = (
                 volume_used
                 and val is not None
-                and raw_cell_oi.get((k, exp), 0) == 0
-                and raw_cell_vol_applied.get((k, exp), 0) > 0
+                and raw_cell_oi.get(key, 0) == 0
+                and raw_cell_vol_applied.get(key, 0) > 0
             )
             if is_fb:
                 visible_volume_fallback_cells += 1
             fb_row.append(is_fb)
             if val is not None:
+                v_val = float(vex_totals.get(key, 0.0))
+                v_row.append(v_val)
+                iv_row.append(iv_cells_map.get(key))
+                vc_row.append(bool(vex_clamped_map.get(key, False)))
                 has_any = True
                 total += val
+                v_total += v_val
                 if abs(val) > max_abs_cell:
                     max_abs_cell = abs(val)
+                if abs(v_val) > max_abs_vex_cell:
+                    max_abs_vex_cell = abs(v_val)
+            else:
+                v_row.append(None)
+                iv_row.append(None)
+                vc_row.append(False)
         cells.append(row)
+        vex_cells.append(v_row)
+        iv_cells.append(iv_row)
+        cell_vex_clamped.append(vc_row)
         cell_vol_fallback.append(fb_row)
         if has_any:
             row_totals.append(total)
+            vex_row_totals.append(v_total)
             if abs(total) > max_abs_row_total:
                 max_abs_row_total = abs(total)
+            if abs(v_total) > max_abs_vex_row_total:
+                max_abs_vex_row_total = abs(v_total)
         else:
             row_totals.append(None)
+            vex_row_totals.append(None)
+
+    gex_floor = max_abs_cell * ALIGN_REL_FLOOR
+    vex_floor = max_abs_vex_cell * ALIGN_REL_FLOOR
+    align_cells: list[list[str | None]] = []
+    for row, v_row in zip(cells, vex_cells):
+        a_row: list[str | None] = []
+        for g_val, v_val in zip(row, v_row):
+            if g_val is None or v_val is None:
+                a_row.append(None)
+            elif max_abs_cell <= 0 or max_abs_vex_cell <= 0 or abs(g_val) < gex_floor or abs(v_val) < vex_floor:
+                a_row.append("neutral")
+            elif g_val > 0 and v_val > 0:
+                a_row.append("aligned_pos")
+            elif g_val < 0 and v_val < 0:
+                a_row.append("aligned_neg")
+            else:
+                a_row.append("diverged")
+        align_cells.append(a_row)
 
     stats["visible_volume_fallback_cells"] = visible_volume_fallback_cells
 
@@ -550,6 +659,15 @@ def matrix_from_chain(
         "row_totals": row_totals,
         "max_abs_cell": max_abs_cell,
         "max_abs_row_total": max_abs_row_total,
+        "vex_unit": VEX_UNIT,
+        "vex_min_t_hours": VEX_MIN_T_H,
+        "vex_cells": vex_cells,
+        "vex_row_totals": vex_row_totals,
+        "max_abs_vex_cell": max_abs_vex_cell,
+        "max_abs_vex_row_total": max_abs_vex_row_total,
+        "align_cells": align_cells,
+        "iv_cells": iv_cells,
+        "cell_vex_clamped": cell_vex_clamped,
         "aggregation": stats,
     }
     if chain.session_mode is not None:

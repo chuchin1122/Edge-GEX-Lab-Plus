@@ -14,11 +14,17 @@ import { DarkTip } from "./ui";
 import "./ContourMatrix.css";
 
 type ScaleMode = "magma" | "diverging";
+type MetricMode = "gex" | "vex";
+type AlignState = "aligned_pos" | "aligned_neg" | "diverged" | "neutral" | null;
 
 interface HoverState {
   strike: number;
   expiry: string;
-  value: number | null;
+  gexValue: number | null;
+  vexValue: number | null;
+  align?: AlignState;
+  iv?: number | null;
+  vexClamped?: boolean;
   isMaxPos: boolean;
   isMaxAbs: boolean;
   volFallback?: boolean;
@@ -27,6 +33,15 @@ interface HoverState {
   y: number;
   flipX: boolean;
   flipY: boolean;
+}
+
+const METRIC_KEY = "gexlab.contourMetric";
+function readMetric(): MetricMode {
+  try {
+    return window.localStorage.getItem(METRIC_KEY) === "vex" ? "vex" : "gex";
+  } catch {
+    return "gex";
+  }
 }
 
 const BASELINE_OPTIONS: readonly ContourBaseline[] = ["5m", "15m", "30m", "60m", "first"];
@@ -143,7 +158,8 @@ export default function ContourMatrix({
   height: number;
   refreshKey: string | null;
 }) {
-  const [scale, setScaleState] = useState<ScaleMode>(readScale);
+  const [metric, setMetricState] = useState<MetricMode>(readMetric);
+  const [scale, setScaleState] = useState<ScaleMode>(() => (readMetric() === "vex" ? "diverging" : readScale()));
   const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
   const [helpOpen, setHelpOpen] = useState(false);
   const prefersReducedMotion = usePrefersReducedMotion();
@@ -155,12 +171,24 @@ export default function ContourMatrix({
     values: Map<string, number>;
   } | null>(null);
   const pulseTimerRef = useRef<number | null>(null);
-  const setScale = (m: ScaleMode) => {
-    setScaleState(m);
+  const setMetric = (m: MetricMode) => {
+    setMetricState(m);
+    if (m === "vex") setScaleState("diverging");
+    else setScaleState(readScale());
     try {
-      window.localStorage.setItem(SCALE_KEY, m);
+      window.localStorage.setItem(METRIC_KEY, m);
     } catch {
       /* ignore */
+    }
+  };
+  const setScale = (m: ScaleMode) => {
+    setScaleState(m);
+    if (metric === "gex") {
+      try {
+        window.localStorage.setItem(SCALE_KEY, m);
+      } catch {
+        /* ignore */
+      }
     }
   };
   const setBaseline = (b: ContourBaseline) => {
@@ -191,9 +219,14 @@ export default function ContourMatrix({
 
   const strikes = d?.strikes ?? [];
   const expirations = d?.expirations ?? [];
-  const cells = d?.cells ?? [];
+  const gexCells = d?.cells ?? [];
+  const vexCells = d?.vex_cells ?? [];
+  const alignCells = d?.align_cells ?? [];
+  const ivCells = d?.iv_cells ?? [];
+  const cellVexClamped = d?.cell_vex_clamped ?? [];
+  const cells = metric === "vex" ? vexCells : gexCells;
   const cellVolFallback = d?.cell_vol_fallback ?? [];
-  const rowTotals = d?.row_totals ?? [];
+  const rowTotals = metric === "vex" ? (d?.vex_row_totals ?? []) : (d?.row_totals ?? []);
   const spot = d?.spot;
   const ethImplied = d?.session_mode === "eth_es_implied" ? (d.eth_implied ?? null) : null;
   const isEthImplied = Boolean(ethImplied);
@@ -203,9 +236,10 @@ export default function ContourMatrix({
   const evoRes = useAsync<ContourEvolution>(
     () => api.contourEvolution(ticker, positions, baseline, rangePct, zeroDteExpiry ?? undefined),
     [ticker, positions, baseline, rangePct, zeroDteExpiry, refreshKey],
-    Boolean(zeroDteExpiry && !isEthImplied),
+    Boolean(metric === "gex" && zeroDteExpiry && !isEthImplied),
   );
   const evoMatched =
+    metric === "gex" &&
     !isEthImplied &&
     zeroDteExpiry &&
     evoRes.data &&
@@ -220,7 +254,7 @@ export default function ContourMatrix({
     evoMatched && d?.session_date_et && evoMatched.session_date === d.session_date_et,
   );
   const evo = evoMatched && (!evoMatched.available || evoSessionMatches) ? evoMatched : null;
-  const evoActive = Boolean(!isEthImplied && evo?.available && evoSessionMatches);
+  const evoActive = Boolean(metric === "gex" && !isEthImplied && evo?.available && evoSessionMatches);
   const evoSessionMismatch = Boolean(evoMatched?.available && !evoSessionMatches);
   const evoByStrike = useMemo(() => {
     const map = new Map<number, ContourEvolutionRow>();
@@ -280,7 +314,7 @@ export default function ContourMatrix({
 
   useEffect(() => {
     setHover(null);
-  }, [ticker, positions, rangePct, baseline, zeroDteExpiry]);
+  }, [ticker, positions, rangePct, baseline, zeroDteExpiry, metric]);
 
   useEffect(() => {
     return () => {
@@ -294,7 +328,7 @@ export default function ContourMatrix({
       setPulsingCells({});
       return;
     }
-    const scope = `${d.ticker}|${d.positions}|${d.range_pct}`;
+    const scope = `${d.ticker}|${d.positions}|${d.range_pct}|${metric}`;
     const nextValues = new Map<string, number>();
     for (let i = 0; i < strikes.length; i++) {
       const k = strikes[i];
@@ -376,7 +410,7 @@ export default function ContourMatrix({
     return <div className="cm-empty" style={{ height }}>No valid contracts inside +-{rangePct}% of spot.</div>;
   }
 
-  const maxRowAbs = d.max_abs_row_total ?? 0;
+  const maxRowAbs = metric === "vex" ? (d.max_abs_vex_row_total ?? 0) : (d.max_abs_row_total ?? 0);
   const win = d.coverage_window;
   const isFixture = Boolean(d.aggregation?.warnings?.includes("Synthetic fixture"));
   const isVolFallback = Boolean(d.aggregation?.volume_fallback);
@@ -386,6 +420,9 @@ export default function ContourMatrix({
   const hasAnyCellFallback =
     isVolFallback || fallbackCellCount > 0 || cellVolFallback.some((row) => row.some(Boolean));
   const unit = d.unit ?? "usd_per_1pct_move";
+  const vexUnit = d.vex_unit ?? "usd_per_1vol_pt";
+  const vexMinTH = d.vex_min_t_hours ?? 0.5;
+  const activeUnit = metric === "vex" ? vexUnit : unit;
   const spotText =
     spot !== undefined
       ? fut
@@ -420,7 +457,11 @@ export default function ContourMatrix({
     e: React.MouseEvent<HTMLTableCellElement>,
     strike: number,
     expiry: string,
-    value: number | null,
+    gexValue: number | null,
+    vexValue: number | null,
+    align: AlignState,
+    iv: number | null,
+    vexClamped: boolean,
     isMaxPos: boolean,
     isMaxAbs: boolean,
     evoRow?: ContourEvolutionRow,
@@ -436,7 +477,11 @@ export default function ContourMatrix({
     setHover({
       strike,
       expiry,
-      value,
+      gexValue,
+      vexValue,
+      align,
+      iv,
+      vexClamped,
       isMaxPos,
       isMaxAbs,
       volFallback,
@@ -469,14 +514,15 @@ export default function ContourMatrix({
   const visibleCellCount = strikes.length * expirations.length;
   const cellInterpOn = motionEnabled && visibleCellCount <= CELL_INTERP_OFF_THRESHOLD;
   const cellInterpCompact = cellInterpOn && visibleCellCount > CELL_INTERP_COMPACT_THRESHOLD;
-  const isRefreshing = Boolean(res.loading || (zeroDteExpiry && evoRes.loading));
+  const isRefreshing = Boolean(res.loading || (metric === "gex" && zeroDteExpiry && evoRes.loading));
   const wrapCls = `cm-wrap${cellInterpOn ? " cm-motion" : ""}${cellInterpCompact ? " cm-motion-compact" : ""}`;
+  const metricLabel = metric === "vex" ? "net_vex" : "net_gex";
   const scaleHelpText =
     scale === "magma"
-      ? `Magma maps visible cell net_gex monotonically across [min, max] (deep purple = min, bright yellow = max${
+      ? `Magma maps visible cell ${metricLabel} monotonically across [min, max] (deep purple = min, bright yellow = max${
           zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""
-        }). Net column uses its own [min, max]. Color = relative extremes; sign = number; do not compare colors across tickers or timestamps.`
-      : `Diverging scale centers at $0 using visible max |cell| = ${compactGex(stats.maxAbs)}. Net column uses max |row| = ${compactGex(maxRowAbs)}. Do not compare colors across tickers or timestamps.`;
+        }). Net column uses its own [min, max].${metric === "vex" ? ` 0DTE contracts with T < ${vexMinTH}h clamp vanna to 0.` : ""} Color = relative extremes; sign = number; do not compare colors across tickers or timestamps.`
+      : `Diverging scale centers at $0 using visible max |${metricLabel}| = ${compactGex(stats.maxAbs)}. Net column uses max |row| = ${compactGex(maxRowAbs)}.${metric === "vex" ? ` 0DTE contracts with T < ${vexMinTH}h clamp vanna to 0.` : ""} Do not compare colors across tickers or timestamps.`;
   const shortWindowText =
     win?.min_expiry && win?.max_expiry
       ? `${win.min_expiry === win.max_expiry ? shortDate(win.min_expiry) : `${shortDate(win.min_expiry)}–${shortDate(win.max_expiry)}`} · ${win.expiry_count}d`
@@ -492,6 +538,15 @@ export default function ContourMatrix({
     <div className={wrapCls}>
       <div className="cm-status">
         <div className="cm-status-left">
+          <div className="seg" role="group" aria-label="Matrix metric">
+            <button type="button" aria-pressed={metric === "gex"} onClick={() => setMetric("gex")}>
+              GEX
+            </button>
+            <button type="button" aria-pressed={metric === "vex"} onClick={() => setMetric("vex")}>
+              VEX
+            </button>
+          </div>
+
           <div className="seg" role="group" aria-label="Matrix color scale">
             <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
               Magma
@@ -501,13 +556,15 @@ export default function ContourMatrix({
             </button>
           </div>
 
-          <div className="seg" role="group" aria-label="Evolution baseline">
-            {BASELINE_OPTIONS.map((b) => (
-              <button key={b} type="button" aria-pressed={baseline === b} onClick={() => setBaseline(b)}>
-                {b === "first" ? "Open" : b}
-              </button>
-            ))}
-          </div>
+          {metric === "gex" && (
+            <div className="seg" role="group" aria-label="Evolution baseline">
+              {BASELINE_OPTIONS.map((b) => (
+                <button key={b} type="button" aria-pressed={baseline === b} onClick={() => setBaseline(b)}>
+                  {b === "first" ? "Open" : b}
+                </button>
+              ))}
+            </div>
+          )}
 
           <span
             className={`cm-sync-dot${isRefreshing ? " is-syncing" : ""}`}
@@ -526,7 +583,7 @@ export default function ContourMatrix({
                 ETH · {ethImplied.futures_symbol}-implied
               </span>
             </DarkTip>
-          ) : !zeroDteExpiry ? (
+          ) : metric === "vex" ? null : !zeroDteExpiry ? (
             <DarkTip text="No 0DTE column in the current matrix window." clickToggle>
               <span className="cm-badge muted" tabIndex={0}>
                 No 0DTE
@@ -732,6 +789,11 @@ export default function ContourMatrix({
                 </td>
                 {expirations.map((exp, j) => {
                   const v = cells[i]?.[j] ?? null;
+                  const gVal = gexCells[i]?.[j] ?? null;
+                  const vVal = vexCells[i]?.[j] ?? null;
+                  const aVal = (alignCells[i]?.[j] ?? null) as AlignState;
+                  const ivVal = ivCells[i]?.[j] ?? null;
+                  const vClamped = Boolean(cellVexClamped[i]?.[j]);
                   const isZero = exp === zeroDteExpiry;
                   const pill = isZero ? renderDeltaPill(er, v) : null;
                   const selCls = isSubsetSelection && selectedSet.has(exp) ? "cm-td-selected" : "";
@@ -740,7 +802,9 @@ export default function ContourMatrix({
                       <td
                         key={exp}
                         className={`cm-missing ${selCls}`.trim()}
-                        onMouseMove={(e) => onMove(e, k, exp, null, false, false, isZero && evoActive && er?.status === "gone" ? er : undefined)}
+                        onMouseMove={(e) =>
+                          onMove(e, k, exp, null, null, null, null, false, false, false, isZero && evoActive && er?.status === "gone" ? er : undefined)
+                        }
                       >
                         {pill ? (
                           <span className="cm-cell-inner">
@@ -765,7 +829,9 @@ export default function ContourMatrix({
                       key={exp}
                       className={cls}
                       style={{ backgroundColor: paint.bg, color: paint.fg }}
-                      onMouseMove={(e) => onMove(e, k, exp, v, isMaxPos, isMaxAbs, isZero && evoActive && er?.status !== "gone" ? er : undefined, isCellFb)}
+                      onMouseMove={(e) =>
+                        onMove(e, k, exp, gVal, vVal, aVal, ivVal, vClamped, isMaxPos, isMaxAbs, isZero && evoActive && er?.status !== "gone" ? er : undefined, isCellFb)
+                      }
                     >
                       {pill ? (
                         <span className="cm-cell-inner">
@@ -818,12 +884,44 @@ export default function ContourMatrix({
               {hover.isMaxAbs && <span className="cm-tip-tag"> max |cell|</span>}
               {!hover.isMaxAbs && hover.isMaxPos && <span className="cm-tip-tag"> max +</span>}
             </div>
-            {hover.value === null ? (
+            {hover.gexValue === null && hover.vexValue === null ? (
               <div className="cm-tip-muted">No valid contract data</div>
             ) : (
-              <div>
-                net_gex: {hover.value > 0 ? "+" : ""}
-                {hover.value.toLocaleString("en-US", { maximumFractionDigits: 2 })} <code>{unit}</code>
+              <>
+                {hover.gexValue !== null && (
+                  <div>
+                    net_gex: {hover.gexValue > 0 ? "+" : ""}
+                    {hover.gexValue.toLocaleString("en-US", { maximumFractionDigits: 2 })} <code>{unit}</code>
+                  </div>
+                )}
+                {hover.vexValue !== null && (
+                  <div>
+                    net_vex: {hover.vexValue > 0 ? "+" : ""}
+                    {hover.vexValue.toLocaleString("en-US", { maximumFractionDigits: 2 })} <code>{vexUnit}</code>
+                  </div>
+                )}
+                {(hover.align === "aligned_pos" || hover.align === "aligned_neg" || hover.align === "diverged") && (
+                  <div className="cm-tip-muted">
+                    align:{" "}
+                    <b>
+                      {hover.align === "aligned_pos"
+                        ? "aligned (+)"
+                        : hover.align === "aligned_neg"
+                          ? "aligned (-)"
+                          : "diverged"}
+                    </b>
+                  </div>
+                )}
+                {hover.iv !== null && hover.iv !== undefined && (
+                  <div className="cm-tip-muted">
+                    iv: {(hover.iv * 100).toFixed(1)}%
+                  </div>
+                )}
+              </>
+            )}
+            {hover.vexClamped && (
+              <div className="cm-tip-warn">
+                VEX clamped to 0 (0DTE T &lt; {vexMinTH}h guardrail).
               </div>
             )}
             {hover.volFallback && (
@@ -864,7 +962,10 @@ export default function ContourMatrix({
           <span><i className="cm-sw vol-fb" /> OI=0 · vol fallback</span>
         )}
         <span className="cm-meta">
-          Unit: <code>{unit}</code>. Same aggregation as ContourCard (sidebar uses full chain and excludes 0DTE for dominant_wall).
+          Unit: <code>{activeUnit}</code>.{" "}
+          {metric === "vex"
+            ? `r=q=0, call + / put -, 0DTE T < ${vexMinTH}h clamped to 0.`
+            : "Same aggregation as ContourCard (sidebar uses full chain and excludes 0DTE for dominant_wall)."}
         </span>
       </div>
     </div>
