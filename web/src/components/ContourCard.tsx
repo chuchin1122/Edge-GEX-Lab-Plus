@@ -34,6 +34,29 @@ const FORMATION_DEFS: readonly { key: string; label: string; desc: string }[] = 
   },
 ];
 
+const ALIGN_META: Record<string, { label: string; cls: string; tip: string }> = {
+  aligned_pos: {
+    label: "Aligned (+)",
+    cls: "ct-align-pos",
+    tip: "Net GEX and net VEX are both positive. Under normal negative spot-vs-IV correlation, same-sign flows tend to offset each other (they reinforce under positive correlation).",
+  },
+  aligned_neg: {
+    label: "Aligned (-)",
+    cls: "ct-align-neg",
+    tip: "Net GEX and net VEX are both negative. Under normal negative spot-vs-IV correlation, same-sign flows tend to offset each other (they reinforce under positive correlation).",
+  },
+  diverged: {
+    label: "Diverged",
+    cls: "ct-align-div",
+    tip: "Net GEX and net VEX have opposite signs. Under normal negative spot-vs-IV correlation, opposite-sign flows tend to reinforce each other (they offset under positive correlation).",
+  },
+  neutral: {
+    label: "Neutral",
+    cls: "ct-align-neu",
+    tip: "Net GEX or net VEX is below 2% of gross exposure, so alignment is treated as neutral.",
+  },
+};
+
 function positionNote(pos: string | null | undefined): string | null {
   if (pos === "above") return "Position above: the dominant/key structure sits above spot.";
   if (pos === "below") return "Position below: the dominant/key structure sits below spot.";
@@ -70,6 +93,7 @@ export default function ContourCard({
   const ethImplied = d?.session_mode === "eth_es_implied" ? (d.eth_implied ?? null) : null;
   const isEthImplied = Boolean(ethImplied);
   const wall = d?.key_levels?.dominant_wall ?? null;
+  const alignMeta = d?.gex_vex_align ? ALIGN_META[d.gex_vex_align] ?? null : null;
   const unit = d?.unit ?? "usd_per_1pct_move";
   const posText = positionNote(d?.formation_position);
   const isRefreshing = Boolean(open && d && res.loading);
@@ -255,6 +279,21 @@ export default function ContourCard({
                           VOL
                         </span>
                       </DarkTip>
+                    )}
+                  </span>
+                </div>
+
+                <div className="ct-row">
+                  <span className="ct-label">gex_vex_align</span>
+                  <span className="ct-value">
+                    {alignMeta ? (
+                      <DarkTip text={alignMeta.tip} clickToggle>
+                        <span className={alignMeta.cls} tabIndex={0}>
+                          {alignMeta.label}
+                        </span>
+                      </DarkTip>
+                    ) : (
+                      "—"
                     )}
                   </span>
                 </div>

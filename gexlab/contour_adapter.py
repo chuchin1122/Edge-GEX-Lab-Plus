@@ -399,7 +399,7 @@ def analyze_chain(
     rule-based with backtest overfitting risk and is intended for research only.
     """
     analyze_heatmap, assess_structure = _load_contour()
-    snapshot, stats = _build_snapshot(
+    snapshot, stats, _, _, _, vex_totals, _, _ = _build_snapshot_with_cells(
         chain,
         positions=positions,
         data_freshness_seconds=data_freshness_seconds,
@@ -417,12 +417,35 @@ def analyze_chain(
         assessment = assess_structure(analysis)
         payload["structural_score"] = assessment.to_dict() if assessment else None
 
+    cells_list = snapshot["data"]["cells"]
+    net_gex_total = sum(float(c["net_dealer_gex_usd"]) for c in cells_list)
+    gross_gex_total = sum(abs(float(c["net_dealer_gex_usd"])) for c in cells_list)
+    net_vex_total = sum(float(v) for v in vex_totals.values())
+    gross_vex_total = sum(abs(float(v)) for v in vex_totals.values())
+    if not cells_list or gross_gex_total <= 0 or gross_vex_total <= 0:
+        gex_vex_align: str | None = None
+    elif (
+        abs(net_gex_total) < ALIGN_REL_FLOOR * gross_gex_total
+        or abs(net_vex_total) < ALIGN_REL_FLOOR * gross_vex_total
+    ):
+        gex_vex_align = "neutral"
+    elif net_gex_total > 0 and net_vex_total > 0:
+        gex_vex_align = "aligned_pos"
+    elif net_gex_total < 0 and net_vex_total < 0:
+        gex_vex_align = "aligned_neg"
+    else:
+        gex_vex_align = "diverged"
+
     payload.update(
         {
             "source": SOURCE_NAME,
             "positions": positions,
             "feed": chain.feed,
             "unit": GEX_UNIT,
+            "vex_unit": VEX_UNIT,
+            "net_gex_total": net_gex_total,
+            "net_vex_total": net_vex_total,
+            "gex_vex_align": gex_vex_align,
             "aggregation": stats,
         }
     )

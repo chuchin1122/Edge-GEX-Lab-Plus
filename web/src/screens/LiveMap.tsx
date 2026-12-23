@@ -455,7 +455,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         />
       }
     >
-      <HeatPanel ticker={ticker} view={view} positions={positions} setPositions={setPositions} expiries={selKey.split(",").filter(Boolean)} rangePct={candleView && range === null ? Math.max(5, autoRange) : rangePct} fitDay={range === null} fut={conv} height={chartH} refreshKey={m?.as_of ?? null} signedMode={signedMode} />
+      <HeatPanel ticker={ticker} view={view} positions={positions} setPositions={setPositions} expiries={selKey.split(",").filter(Boolean)} rangePct={candleView && range === null ? Math.max(5, autoRange) : rangePct} fitDay={range === null} fut={conv} height={chartH} refreshKey={m?.as_of ?? null} signedMode={signedMode} volDrift={m?.vol_drift ?? null} />
     </Panel>
   ) : (
     <Panel

@@ -1,7 +1,7 @@
 // Heatmap views beside the Live Map (display only): Board, Session, Profiles, Price pane. Data from /api/heatmap.
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api/client";
-import type { HeatCandle, HeatMap, HeatPositions, HeatView } from "../api/types";
+import type { HeatCandle, HeatMap, HeatPositions, HeatView, VolDrift } from "../api/types";
 import { gex, nyTime, strike as fmtStrike } from "../lib/format";
 
 const isoNy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", year: "numeric", month: "2-digit", day: "2-digit" });
@@ -869,7 +869,7 @@ export function PositionsSwitch({ positions, setPositions }: { positions: HeatPo
   );
 }
 
-export function HeatPanel({ ticker, view, positions, setPositions, expiries, rangePct, fitDay, fut, height, refreshKey, signedMode }: {
+export function HeatPanel({ ticker, view, positions, setPositions, expiries, rangePct, fitDay, fut, height, refreshKey, signedMode, volDrift }: {
   ticker: string;
   positions: HeatPositions;
   setPositions: (p: HeatPositions) => void;
@@ -882,6 +882,7 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
   height: number;
   refreshKey: string | null;
   signedMode: boolean;
+  volDrift?: VolDrift | null;
 }) {
   const [tf, setTfState] = useState<number>(readTimeframe);
   const [boardMode, setBoardModeState] = useState<BoardMode>(readBoardMode);
@@ -959,6 +960,7 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
           fut={fut}
           height={bodyH}
           refreshKey={refreshKey}
+          volDrift={volDrift}
         />
       ) : res.error && !d ? (
         <Empty text={`Could not load this view: ${res.error.message}`} height={bodyH} />

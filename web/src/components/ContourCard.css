@@ -108,6 +108,26 @@
   border-color: rgba(47, 230, 255, 0.45);
 }
 
+.ct-align-pos {
+  color: #86efac;
+  cursor: help;
+}
+
+.ct-align-neg {
+  color: #d8b4fe;
+  cursor: help;
+}
+
+.ct-align-div {
+  color: #fcd34d;
+  cursor: help;
+}
+
+.ct-align-neu {
+  color: var(--muted);
+  cursor: help;
+}
+
 .ct-wall-val {
   display: inline-flex;
   align-items: center;

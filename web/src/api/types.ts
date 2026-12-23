@@ -854,6 +854,10 @@ export interface ContourView {
   session_mode?: string;
   eth_implied?: EthImpliedInfo | null;
   unit?: string;
+  vex_unit?: string;
+  net_gex_total?: number;
+  net_vex_total?: number;
+  gex_vex_align?: "aligned_pos" | "aligned_neg" | "diverged" | "neutral" | null;
   aggregation?: {
     warnings?: string[];
     oi_total?: number;

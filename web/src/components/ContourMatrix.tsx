@@ -6,6 +6,7 @@ import type {
   ContourEvolutionRow,
   ContourMatrixData,
   HeatPositions,
+  VolDrift,
 } from "../api/types";
 import { strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
@@ -14,8 +15,23 @@ import { DarkTip } from "./ui";
 import "./ContourMatrix.css";
 
 type ScaleMode = "magma" | "diverging";
-type MetricMode = "gex" | "vex";
+type MetricMode = "gex" | "vex" | "align";
 type AlignState = "aligned_pos" | "aligned_neg" | "diverged" | "neutral" | null;
+
+function alignPairToken(gVal: number | null, vVal: number | null, state: AlignState): string {
+  if (state === null || gVal === null || vVal === null) return "—";
+  if (state === "neutral") return "·";
+  const gs = gVal >= 0 ? "+" : "-";
+  const vs = vVal >= 0 ? "+" : "-";
+  return `${gs}/${vs}`;
+}
+
+function alignClassOf(state: AlignState): string {
+  if (state === "aligned_pos") return "cm-align-pos";
+  if (state === "aligned_neg") return "cm-align-neg";
+  if (state === "diverged") return "cm-align-div";
+  return "cm-align-neu";
+}
 
 interface HoverState {
   strike: number;
@@ -38,10 +54,12 @@ interface HoverState {
 const METRIC_KEY = "gexlab.contourMetric";
 function readMetric(): MetricMode {
   try {
-    return window.localStorage.getItem(METRIC_KEY) === "vex" ? "vex" : "gex";
+    const v = window.localStorage.getItem(METRIC_KEY);
+    if (v === "vex" || v === "align") return v;
   } catch {
-    return "gex";
+    /* ignore */
   }
+  return "gex";
 }
 
 const BASELINE_OPTIONS: readonly ContourBaseline[] = ["5m", "15m", "30m", "60m", "first"];
@@ -149,6 +167,7 @@ export default function ContourMatrix({
   fut,
   height,
   refreshKey,
+  volDrift = null,
 }: {
   ticker: string;
   positions: HeatPositions;
@@ -157,6 +176,7 @@ export default function ContourMatrix({
   fut?: FutConv | null;
   height: number;
   refreshKey: string | null;
+  volDrift?: VolDrift | null;
 }) {
   const [metric, setMetricState] = useState<MetricMode>(readMetric);
   const [scale, setScaleState] = useState<ScaleMode>(() => (readMetric() === "vex" ? "diverging" : readScale()));
@@ -174,7 +194,7 @@ export default function ContourMatrix({
   const setMetric = (m: MetricMode) => {
     setMetricState(m);
     if (m === "vex") setScaleState("diverging");
-    else setScaleState(readScale());
+    else if (m === "gex") setScaleState(readScale());
     try {
       window.localStorage.setItem(METRIC_KEY, m);
     } catch {
@@ -221,12 +241,14 @@ export default function ContourMatrix({
   const expirations = d?.expirations ?? [];
   const gexCells = d?.cells ?? [];
   const vexCells = d?.vex_cells ?? [];
+  const gexRowTotals = d?.row_totals ?? [];
+  const vexRowTotals = d?.vex_row_totals ?? [];
   const alignCells = d?.align_cells ?? [];
   const ivCells = d?.iv_cells ?? [];
   const cellVexClamped = d?.cell_vex_clamped ?? [];
   const cells = metric === "vex" ? vexCells : gexCells;
   const cellVolFallback = d?.cell_vol_fallback ?? [];
-  const rowTotals = metric === "vex" ? (d?.vex_row_totals ?? []) : (d?.row_totals ?? []);
+  const rowTotals = metric === "vex" ? vexRowTotals : gexRowTotals;
   const spot = d?.spot;
   const ethImplied = d?.session_mode === "eth_es_implied" ? (d.eth_implied ?? null) : null;
   const isEthImplied = Boolean(ethImplied);
@@ -512,17 +534,41 @@ export default function ContourMatrix({
   };
 
   const visibleCellCount = strikes.length * expirations.length;
-  const cellInterpOn = motionEnabled && visibleCellCount <= CELL_INTERP_OFF_THRESHOLD;
+  const cellInterpOn = metric !== "align" && motionEnabled && visibleCellCount <= CELL_INTERP_OFF_THRESHOLD;
   const cellInterpCompact = cellInterpOn && visibleCellCount > CELL_INTERP_COMPACT_THRESHOLD;
   const isRefreshing = Boolean(res.loading || (metric === "gex" && zeroDteExpiry && evoRes.loading));
   const wrapCls = `cm-wrap${cellInterpOn ? " cm-motion" : ""}${cellInterpCompact ? " cm-motion-compact" : ""}`;
   const metricLabel = metric === "vex" ? "net_vex" : "net_gex";
   const scaleHelpText =
-    scale === "magma"
-      ? `Magma maps visible cell ${metricLabel} monotonically across [min, max] (deep purple = min, bright yellow = max${
-          zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""
-        }). Net column uses its own [min, max].${metric === "vex" ? ` 0DTE contracts with T < ${vexMinTH}h clamp vanna to 0.` : ""} Color = relative extremes; sign = number; do not compare colors across tickers or timestamps.`
-      : `Diverging scale centers at $0 using visible max |${metricLabel}| = ${compactGex(stats.maxAbs)}. Net column uses max |row| = ${compactGex(maxRowAbs)}.${metric === "vex" ? ` 0DTE contracts with T < ${vexMinTH}h clamp vanna to 0.` : ""} Do not compare colors across tickers or timestamps.`;
+    metric === "align"
+      ? `Align reading guide (0DTE T < ${vexMinTH}h clamps vanna to 0).`
+      : scale === "magma"
+        ? `Magma maps visible cell ${metricLabel} monotonically across [min, max] (deep purple = min, bright yellow = max${
+            zeroMarkerPct !== null ? `; $0 sits at ${zeroMarkerPct.toFixed(0)}% of the ramp` : ""
+          }). Net column uses its own [min, max].${metric === "vex" ? ` 0DTE contracts with T < ${vexMinTH}h clamp vanna to 0.` : ""} Color = relative extremes; sign = number; do not compare colors across tickers or timestamps.`
+        : `Diverging scale centers at $0 using visible max |${metricLabel}| = ${compactGex(stats.maxAbs)}. Net column uses max |row| = ${compactGex(maxRowAbs)}.${metric === "vex" ? ` 0DTE contracts with T < ${vexMinTH}h clamp vanna to 0.` : ""} Do not compare colors across tickers or timestamps.`;
+  const ivLabel =
+    volDrift?.available && volDrift.label
+      ? `IV: ${volDrift.label === "falling" ? "Falling" : volDrift.label === "rising" ? "Rising" : "Flat"}${
+          volDrift.change_pts !== null
+            ? ` (${volDrift.change_pts >= 0 ? "+" : ""}${volDrift.change_pts.toFixed(1)} pts)`
+            : ""
+        }`
+      : "IV: —";
+  const ivCls =
+    volDrift?.available && volDrift.label === "falling"
+      ? "iv-falling"
+      : volDrift?.available && volDrift.label === "rising"
+        ? "iv-rising"
+        : "iv-flat";
+  const ivTip =
+    volDrift?.available && volDrift.current
+      ? `ATM IV ${volDrift.current.iv_pct.toFixed(1)}% now${
+          volDrift.reference ? ` vs ${volDrift.reference.iv_pct.toFixed(1)}% baseline` : ""
+        }${volDrift.change_pts !== null ? ` (${volDrift.change_pts >= 0 ? "+" : ""}${volDrift.change_pts.toFixed(1)} vol pts)` : ""}.${
+          volDrift.expiry ? ` Expiry: ${volDrift.expiry} (never 0DTE).` : ""
+        } ${volDrift.chip ? `Status: ${volDrift.chip}.` : ""}`
+      : volDrift?.reason ?? "Vol drift unavailable for this selection.";
   const shortWindowText =
     win?.min_expiry && win?.max_expiry
       ? `${win.min_expiry === win.max_expiry ? shortDate(win.min_expiry) : `${shortDate(win.min_expiry)}–${shortDate(win.max_expiry)}`} · ${win.expiry_count}d`
@@ -545,16 +591,21 @@ export default function ContourMatrix({
             <button type="button" aria-pressed={metric === "vex"} onClick={() => setMetric("vex")}>
               VEX
             </button>
+            <button type="button" aria-pressed={metric === "align"} onClick={() => setMetric("align")}>
+              Align
+            </button>
           </div>
 
-          <div className="seg" role="group" aria-label="Matrix color scale">
-            <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
-              Magma
-            </button>
-            <button type="button" aria-pressed={scale === "diverging"} onClick={() => setScale("diverging")}>
-              Diverging
-            </button>
-          </div>
+          {metric !== "align" && (
+            <div className="seg" role="group" aria-label="Matrix color scale">
+              <button type="button" aria-pressed={scale === "magma"} onClick={() => setScale("magma")}>
+                Magma
+              </button>
+              <button type="button" aria-pressed={scale === "diverging"} onClick={() => setScale("diverging")}>
+                Diverging
+              </button>
+            </div>
+          )}
 
           {metric === "gex" && (
             <div className="seg" role="group" aria-label="Evolution baseline">
@@ -583,7 +634,7 @@ export default function ContourMatrix({
                 ETH · {ethImplied.futures_symbol}-implied
               </span>
             </DarkTip>
-          ) : metric === "vex" ? null : !zeroDteExpiry ? (
+          ) : metric !== "gex" ? null : !zeroDteExpiry ? (
             <DarkTip text="No 0DTE column in the current matrix window." clickToggle>
               <span className="cm-badge muted" tabIndex={0}>
                 No 0DTE
@@ -692,7 +743,19 @@ export default function ContourMatrix({
 
       <div className="cm-scale-bar">
         <div className="cm-scale-left">
-          {scale === "magma" ? (
+          {metric === "align" ? (
+            <>
+              <span className="cm-align-key"><i className="cm-sw align-pos" /> Aligned (+)</span>
+              <span className="cm-align-key"><i className="cm-sw align-neg" /> Aligned (-)</span>
+              <span className="cm-align-key"><i className="cm-sw align-div" /> Diverged</span>
+              <span className="cm-meta">· neutral</span>
+              <DarkTip text={ivTip} clickToggle>
+                <span className={`cm-badge ${ivCls}`} tabIndex={0}>
+                  {ivLabel}
+                </span>
+              </DarkTip>
+            </>
+          ) : scale === "magma" ? (
             <>
               <span className="cm-meta">min {compactGex(stats.minVal)}</span>
               <div className="cm-ramp" style={{ background: MAGMA_GRADIENT }}>
@@ -746,7 +809,27 @@ export default function ContourMatrix({
               ?
             </button>
             <div id="cm-scale-help-pop" className="cm-help-pop" role="tooltip">
-              {scaleHelpText}
+              {metric === "align" ? (
+                <div className="cm-help-guide">
+                  <div>
+                    <b>Cell notation</b>: <code>GEX / VEX</code> sign (<code>+/+</code>, <code>-/-</code>, <code>+/-</code>, <code>-/+</code>; <code>·</code> below 2% noise floor).
+                  </div>
+                  <div>
+                    <b>Dealer flow intuition</b>: Gamma &amp; Vanna hedging depends on both sign and spot-vs-IV correlation (check the <code>IV</code> badge).
+                  </div>
+                  <div>
+                    <b>Normal regime</b> (negative corr: Spot up / IV down or Spot down / IV up): <b>Diverged</b> (<code>+/-</code>, <code>-/+</code>) = flows <b>reinforce</b> (stronger cushion above flip, faster sell-off below flip); <b>Aligned</b> (<code>+/+</code>, <code>-/-</code>) = flows <b>offset</b> (e.g. Vanna bid weakens Call Wall).
+                  </div>
+                  <div>
+                    <b>Positive corr</b> (Spot up / IV up or Spot down / IV down): Flips — <b>Aligned</b> reinforces, <b>Diverged</b> offsets.
+                  </div>
+                  <div className="cm-help-foot">
+                    0DTE T &lt; {vexMinTH}h clamps vanna to 0.
+                  </div>
+                </div>
+              ) : (
+                scaleHelpText
+              )}
             </div>
           </span>
         </div>
@@ -817,9 +900,23 @@ export default function ContourMatrix({
                       </td>
                     );
                   }
+                  const isCellFb = cellVolFallback.length > 0 ? Boolean(cellVolFallback[i]?.[j]) : isVolFallback;
+                  if (metric === "align") {
+                    const cls = `cm-align-cell ${alignClassOf(aVal)} ${isCellFb ? "cm-vol-fb" : ""} ${selCls}`.trim();
+                    return (
+                      <td
+                        key={exp}
+                        className={cls}
+                        onMouseMove={(e) =>
+                          onMove(e, k, exp, gVal, vVal, aVal, ivVal, vClamped, false, false, undefined, isCellFb)
+                        }
+                      >
+                        {alignPairToken(gVal, vVal, aVal)}
+                      </td>
+                    );
+                  }
                   const isMaxAbs = stats.maxAbs > 0 && Math.abs(v) === stats.maxAbs;
                   const isMaxPos = stats.maxPos !== null && v === stats.maxPos;
-                  const isCellFb = cellVolFallback.length > 0 ? Boolean(cellVolFallback[i]?.[j]) : isVolFallback;
                   const pulse = motionEnabled ? pulsingCells[`${k}|${exp}`] : undefined;
                   const pulseCls = pulse === "up" ? "cm-pulse-up" : pulse === "dn" ? "cm-pulse-dn" : "";
                   const paint = cellPaint(v);
@@ -846,7 +943,27 @@ export default function ContourMatrix({
                 })}
                 {rowTotals[i] === null || rowTotals[i] === undefined ? (
                   <td className="net cm-missing">—</td>
-                ) : (() => {
+                ) : metric === "align" ? (() => {
+                  const gRt = gexRowTotals[i] ?? null;
+                  const vRt = vexRowTotals[i] ?? null;
+                  const gMaxR = d.max_abs_row_total ?? 0;
+                  const vMaxR = d.max_abs_vex_row_total ?? 0;
+                  const rState: AlignState =
+                    gRt === null || vRt === null
+                      ? null
+                      : gMaxR <= 0 || vMaxR <= 0 || Math.abs(gRt) < gMaxR * 0.02 || Math.abs(vRt) < vMaxR * 0.02
+                        ? "neutral"
+                        : gRt > 0 && vRt > 0
+                          ? "aligned_pos"
+                          : gRt < 0 && vRt < 0
+                            ? "aligned_neg"
+                            : "diverged";
+                  return (
+                    <td className={`net cm-align-cell ${alignClassOf(rState)}`}>
+                      {alignPairToken(gRt, vRt, rState)}
+                    </td>
+                  );
+                })() : (() => {
                   const rt = rowTotals[i] as number;
                   const paint = rowPaint(rt);
                   const rowCells = cells[i] ?? [];
@@ -962,10 +1079,16 @@ export default function ContourMatrix({
           <span><i className="cm-sw vol-fb" /> OI=0 · vol fallback</span>
         )}
         <span className="cm-meta">
-          Unit: <code>{activeUnit}</code>.{" "}
-          {metric === "vex"
-            ? `r=q=0, call + / put -, 0DTE T < ${vexMinTH}h clamped to 0.`
-            : "Same aggregation as ContourCard (sidebar uses full chain and excludes 0DTE for dominant_wall)."}
+          {metric === "align" ? (
+            <>GEX/VEX sign alignment (<code>+/+</code>, <code>-/-</code>, <code>+/-</code>, <code>-/+</code>); neutral below 2% of visible max.</>
+          ) : (
+            <>
+              Unit: <code>{activeUnit}</code>.{" "}
+              {metric === "vex"
+                ? `r=q=0, call + / put -, 0DTE T < ${vexMinTH}h clamped to 0.`
+                : "Same aggregation as ContourCard (sidebar uses full chain and excludes 0DTE for dominant_wall)."}
+            </>
+          )}
         </span>
       </div>
     </div>
