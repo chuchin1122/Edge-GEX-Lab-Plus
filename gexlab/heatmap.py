@@ -363,6 +363,7 @@ def observe(chain: Chain, cal: TradingCalendar | None = None) -> None:
             while len(_SESS) > MAX_TICKERS:
                 _SESS.popitem(last=False)
         _save(chain.ticker, day, col)
+        from gexlab import replay_archive; replay_archive.archive_column(chain.ticker, day, col)
     except Exception:          # noqa: BLE001 - display only, never break the map
         return
 
