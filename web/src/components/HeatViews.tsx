@@ -789,7 +789,7 @@ export function HeatProfiles({ d, fut, height, tf, fitDay }: { d: HeatMap; fut?:
 
 // ---------------------------------------------------------------- panel body (fetch, positions toggle, notes)
 
-export type MapView = "map" | HeatView;
+export type MapView = "map" | HeatView | "vol";
 const VIEW_KEY = "gexlab.view";
 const POS_KEY = "gexlab.heatPositions";
 const TF_KEY = "gexlab.heatTimeframe";
@@ -800,6 +800,7 @@ export const VIEW_OPTIONS: { value: MapView; label: string; title: string }[] = 
   { value: "session", label: "Session", title: "Strike by minute heatmap with candles" },
   { value: "profiles", label: "Profiles", title: "Candles beside GEX and charm, with 15, 30 and 60 minutes ago" },
   { value: "pane", label: "Price pane", title: "Candles on a GEX-shaded background beside the bars" },
+  { value: "vol", label: "Volatility", title: "IV term structure, 25Δ skew, RV20 vs IV, and IV Rank" },
 ];
 
 export function readView(): MapView {

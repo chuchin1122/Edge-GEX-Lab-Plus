@@ -306,6 +306,12 @@ try:   # trade guidance (gexlab/guidance); optional, must never take down the co
 except Exception as _e:  # noqa: BLE001
     log.warning("guidance router not loaded: %s", _e)
 
+try:   # volatility surface panel (gexlab/vol_api); optional, must never take down the core API
+    from gexlab.vol_api import router as _vol_router
+    app.include_router(_vol_router)
+except Exception as _e:  # noqa: BLE001
+    log.warning("vol router not loaded: %s", _e)
+
 _dist = config.ROOT / "web" / "dist"
 if _dist.is_dir():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="web")

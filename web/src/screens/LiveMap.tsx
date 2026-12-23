@@ -4,6 +4,7 @@ import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDri
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
 import ContourCard from "../components/ContourCard";
 import GuidancePanel from "../components/GuidancePanel";
+import VolPanel from "../components/VolPanel";
 import { HeatPanel, POS_NOTE, PositionsSwitch, VIEW_OPTIONS, readView, storeView, usePositions, type MapView } from "../components/HeatViews";
 import { DarkTip, Drawer, ErrorState, Icon, Lead, Panel, Seg, Skeleton, usePresent, useTopMeta } from "../components/ui";
 import { SOURCE_CHANGED_EVENT, openSources } from "../components/DataSources";
@@ -431,11 +432,23 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
     session: "GEX by strike through the session",
     profiles: "GEX and charm profiles",
     pane: "Price beside GEX",
+    vol: "Volatility surface & skew",
   };
 
   // Candle views zoom to the day by default; a picked range shows exactly those strikes.
-  const candleView = view !== "map" && view !== "board";
-  const chartPanel = view !== "map" ? (
+  const candleView = view !== "map" && view !== "board" && view !== "vol";
+  const chartPanel = view === "vol" ? (
+    <Panel
+      className="chart-panel"
+      title={
+        <>
+          {viewTabs} <span style={{ marginLeft: 10 }}>{heatTitle.vol}</span>
+        </>
+      }
+    >
+      <VolPanel ticker={ticker} refreshKey={m?.as_of ?? null} height={chartH} />
+    </Panel>
+  ) : view !== "map" ? (
     <Panel
       className="chart-panel"
       title={

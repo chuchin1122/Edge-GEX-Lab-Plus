@@ -1,0 +1,345 @@
+"""Volatility surface analytics built strictly from the cached option chain.
+
+Zero additional ``/chains`` requests: reuses ``service.cached_chain(ticker)``,
+``voldrift.own_iv()``, ``voldrift.atm_iv()``, and ``bsm.delta()`` (read-only).
+Never modifies core GEX calculations, ``bsm.py``, ``gex.py``, or ``store.py``.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import math
+import threading
+import time as _time
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+from gexlab import config, vol_archive
+from gexlab.engine import bsm, voldrift
+from gexlab.engine.calendar import TradingCalendar, settlement_dt
+from gexlab.models import Chain
+
+log = logging.getLogger(__name__)
+
+_RV_CACHE_FILE: Path = config.CACHE_DIR / "rv20_cache.json"
+_RV_TTL_S = 86400.0
+_RV_LOCK = threading.Lock()
+_RV_MEM: dict[tuple[str, str], dict] = {}
+
+
+def _dte_days(expiry: date, settlement: str, chain: Chain, cal: TradingCalendar | None) -> float:
+    if cal is not None:
+        settle = settlement_dt(expiry, settlement, cal)
+        return (settle - chain.valuation).total_seconds() / 86400.0
+    return float((expiry - chain.valuation.date()).days)
+
+
+def _expiry_settlements(chain: Chain) -> list[tuple[date, str]]:
+    by_exp: dict[date, set[str]] = {}
+    for c in chain.contracts:
+        by_exp.setdefault(c.expiry, set()).add(c.settlement)
+    return [(d, "PM" if "PM" in sts else "AM") for d, sts in sorted(by_exp.items())]
+
+
+def compute_term_structure(chain: Chain, cal: TradingCalendar | None = None) -> list[dict]:
+    """Per-expiry ATM implied volatility curve (IV in percent)."""
+    spot = float(chain.spot.price)
+    if spot <= 0:
+        return []
+    out: list[dict] = []
+    for exp, st in _expiry_settlements(chain):
+        dte = _dte_days(exp, st, chain, cal)
+        if dte <= 0.0:
+            continue
+        atm, _reason = voldrift.atm_iv(
+            chain.contracts,
+            spot,
+            exp,
+            st,
+            band=max(config.VOL_DRIFT_BAND, 0.05),
+            min_usable=2,
+        )
+        if atm is None or atm.iv <= 0 or not math.isfinite(atm.iv):
+            continue
+        out.append({
+            "expiry": exp.isoformat(),
+            "settlement": st,
+            "dte_days": round(dte, 2),
+            "atm_iv_pct": round(atm.iv * 100.0, 2),
+            "usable": atm.usable,
+        })
+    return out
+
+
+def compute_skew_25d(
+    chain: Chain,
+    cal: TradingCalendar | None = None,
+    *,
+    min_dte_days: float = 0.75,
+) -> list[dict]:
+    """Per-expiry 25-delta skew (``put_iv - call_iv`` in vol pts, ``put_iv / call_iv`` ratio).
+
+    Automatically filters out 0DTE expiries (``expiry <= session_date`` or ``dte < min_dte_days``).
+    """
+    spot = float(chain.spot.price)
+    if spot <= 0:
+        return []
+    sess_day = voldrift.session_day(cal, chain.valuation) if cal is not None else chain.valuation.date()
+    out: list[dict] = []
+    for exp, st in _expiry_settlements(chain):
+        if exp <= sess_day:
+            continue
+        dte = _dte_days(exp, st, chain, cal)
+        if dte < min_dte_days:
+            continue
+        t_years = dte / 365.0
+        best_put: tuple[float, float, float, float] | None = None   # (dist, delta, iv, strike)
+        best_call: tuple[float, float, float, float] | None = None
+        for c in chain.contracts:
+            if c.expiry != exp or c.settlement != st or c.strike <= 0:
+                continue
+            iv = voldrift.own_iv(c)
+            if iv is None or iv <= 0:
+                continue
+            try:
+                d = bsm.delta(spot, float(c.strike), t_years, 0.0, iv, c.type, 0.0)
+            except (ValueError, ZeroDivisionError, OverflowError):
+                continue
+            if not math.isfinite(d):
+                continue
+            if c.type == "put" and -0.45 <= d <= -0.08:
+                dist = abs(d + 0.25)
+                if best_put is None or dist < best_put[0]:
+                    best_put = (dist, d, iv, float(c.strike))
+            elif c.type == "call" and 0.08 <= d <= 0.45:
+                dist = abs(d - 0.25)
+                if best_call is None or dist < best_call[0]:
+                    best_call = (dist, d, iv, float(c.strike))
+        if best_put is None or best_call is None:
+            continue
+        put_iv_pct = best_put[2] * 100.0
+        call_iv_pct = best_call[2] * 100.0
+        skew_pts = put_iv_pct - call_iv_pct
+        pc_ratio = put_iv_pct / call_iv_pct if call_iv_pct > 0 else None
+        out.append({
+            "expiry": exp.isoformat(),
+            "settlement": st,
+            "dte_days": round(dte, 2),
+            "put_25d_iv_pct": round(put_iv_pct, 2),
+            "call_25d_iv_pct": round(call_iv_pct, 2),
+            "put_strike": best_put[3],
+            "call_strike": best_call[3],
+            "put_delta": round(best_put[1], 3),
+            "call_delta": round(best_call[1], 3),
+            "skew_pts": round(skew_pts, 2),
+            "pc_ratio": round(pc_ratio, 3) if pc_ratio is not None else None,
+        })
+    return out
+
+
+def compute_rv20_from_closes(closes: list[float], window: int = 20) -> float | None:
+    """Annualized 20-day realized volatility (percent) from chronological close prices."""
+    clean = [float(x) for x in closes if x is not None and math.isfinite(x) and x > 0]
+    if len(clean) < window + 1:
+        return None
+    tail = clean[-(window + 1):]
+    rets = [math.log(tail[i] / tail[i - 1]) for i in range(1, len(tail))]
+    mean = sum(rets) / len(rets)
+    var = sum((r - mean) ** 2 for r in rets) / max(1, len(rets) - 1)
+    rv = math.sqrt(var) * math.sqrt(252.0) * 100.0
+    return round(rv, 2) if math.isfinite(rv) else None
+
+
+def _read_rv_disk() -> dict:
+    try:
+        if _RV_CACHE_FILE.exists():
+            return json.loads(_RV_CACHE_FILE.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        pass
+    return {}
+
+
+def _write_rv_disk(data: dict) -> None:
+    try:
+        _RV_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        _RV_CACHE_FILE.write_text(json.dumps(data), encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _fetch_daily_closes_default(ticker: str, last_completed: date) -> tuple[list[float], str]:
+    """Fetch ~45 calendar days of daily closes once per session (Schwab preferred, Alpaca fallback)."""
+    start = last_completed - timedelta(days=50)
+    try:
+        from gexlab.sources import schwab
+        if schwab.connected():
+            client = schwab._client(schwab._creds_or_raise())
+            r = client.price_history(
+                schwab.market_symbol(ticker),
+                periodType="month",
+                frequencyType="daily",
+                frequency=1,
+                startDate=datetime.combine(start, datetime.min.time()),
+                endDate=datetime.combine(last_completed + timedelta(days=1), datetime.min.time()),
+                needExtendedHoursData=False,
+            )
+            if r.status_code == 200:
+                candles = (r.json() or {}).get("candles") or []
+                closes = [float(c["close"]) for c in candles if c.get("close") is not None]
+                if len(closes) >= 21:
+                    return closes, f"schwab_daily ({ticker})"
+    except Exception as exc:  # noqa: BLE001
+        log.debug("RV20 schwab daily fetch skipped for %s: %s", ticker, exc)
+
+    # Fallback: Alpaca daily bars (uses ETF proxy for index tickers since Alpaca has no index bars).
+    sym = ticker
+    label = f"alpaca_daily ({ticker})"
+    if ticker in config.ALPACA_INDEX:
+        sym = config.ALPACA_INDEX[ticker]["etf"]
+        label = f"alpaca_daily ({sym} proxy)"
+    try:
+        from gexlab import magnitude
+        bars = magnitude.fetch_daily_bars(sym, start, last_completed, adjustment="split")
+        closes = [float(b["c"]) for b in bars if b.get("c") is not None]
+        if len(closes) >= 21:
+            return closes, label
+    except Exception as exc:  # noqa: BLE001
+        log.debug("RV20 alpaca daily fetch skipped for %s: %s", sym, exc)
+    return [], "unavailable"
+
+
+def get_rv20(
+    ticker: str,
+    last_completed: date,
+    *,
+    fetch_closes=None,
+    clock=_time.time,
+) -> dict:
+    """24h-cached RV20 lookup for ``ticker`` as of ``last_completed``."""
+    sym = ticker.upper()
+    if config.is_demo() and fetch_closes is None:
+        return {"rv20_pct": 14.2, "source": "demo_fixture", "as_of": last_completed.isoformat(), "available": True}
+
+    day_key = last_completed.isoformat()
+    cache_key = (sym, day_key)
+    now_s = clock()
+    with _RV_LOCK:
+        mem = _RV_MEM.get(cache_key)
+        if mem and (now_s - mem.get("_ts", 0.0)) < _RV_TTL_S:
+            return {k: v for k, v in mem.items() if k != "_ts"}
+
+    if fetch_closes is None:
+        disk = _read_rv_disk()
+        entry = disk.get(f"{sym}:{day_key}")
+        if isinstance(entry, dict) and (now_s - entry.get("_ts", 0.0)) < _RV_TTL_S:
+            with _RV_LOCK:
+                _RV_MEM[cache_key] = entry
+            return {k: v for k, v in entry.items() if k != "_ts"}
+
+    loader = fetch_closes or _fetch_daily_closes_default
+    try:
+        closes, source = loader(sym, last_completed)
+    except Exception as exc:  # noqa: BLE001
+        log.debug("RV20 loader failed for %s: %s", sym, exc)
+        closes, source = [], "error"
+    rv = compute_rv20_from_closes(closes)
+    result = {
+        "available": rv is not None,
+        "rv20_pct": rv,
+        "source": source,
+        "as_of": day_key,
+    }
+    if rv is not None:
+        stored = {**result, "_ts": now_s}
+        with _RV_LOCK:
+            _RV_MEM[cache_key] = stored
+        if fetch_closes is None:
+            disk = _read_rv_disk()
+            disk[f"{sym}:{day_key}"] = stored
+            _write_rv_disk(disk)
+    return result
+
+
+def _pick_reference_point(term: list[dict], target_dte: float = 30.0) -> dict | None:
+    if not term:
+        return None
+    non_short = [p for p in term if p["dte_days"] >= 7.0]
+    if non_short:
+        return min(non_short, key=lambda p: abs(p["dte_days"] - target_dte))
+    non_zero = [p for p in term if p["dte_days"] >= 0.75]
+    if non_zero:
+        return max(non_zero, key=lambda p: p["dte_days"])
+    return term[0]
+
+
+def _pick_skew_ref(skew: list[dict]) -> dict | None:
+    if not skew:
+        return None
+    ge3 = [s for s in skew if s["dte_days"] >= 3.0]
+    if ge3:
+        return ge3[0]
+    return skew[0]
+
+
+def analyze_vol_surface(
+    chain: Chain,
+    cal: TradingCalendar | None = None,
+    *,
+    rv20_info: dict | None = None,
+    db_path: Path | None = None,
+    archive: bool = True,
+) -> dict:
+    """Build full Volatility panel payload from a single cached ``Chain``."""
+    sess_day = voldrift.session_day(cal, chain.valuation) if cal is not None else chain.valuation.date()
+    term = compute_term_structure(chain, cal)
+    skew = compute_skew_25d(chain, cal)
+    ref_pt = _pick_reference_point(term)
+    skew_ref = _pick_skew_ref(skew)
+
+    if rv20_info is None:
+        from gexlab import magnitude
+        last_done = magnitude.last_completed_session(cal, chain.valuation) if cal is not None else (sess_day - timedelta(days=1))
+        rv20_info = get_rv20(chain.ticker, last_done)
+
+    atm_iv_pct = ref_pt["atm_iv_pct"] if ref_pt else None
+    rv20_pct = rv20_info.get("rv20_pct") if rv20_info else None
+    vrp_pts = round(atm_iv_pct - rv20_pct, 2) if (atm_iv_pct is not None and rv20_pct is not None) else None
+
+    if archive and atm_iv_pct is not None and (db_path is not None or not config.is_demo()):
+        vol_archive.record_daily(
+            chain.ticker,
+            sess_day,
+            atm_iv_pct,
+            dte_days=ref_pt["dte_days"] if ref_pt else None,
+            expiry=ref_pt["expiry"] if ref_pt else None,
+            spot=float(chain.spot.price),
+            rv20=rv20_pct,
+            db_path=db_path,
+        )
+
+    iv_rank = vol_archive.iv_rank_stats(chain.ticker, atm_iv_pct, db_path=db_path)
+
+    return {
+        "available": bool(term or skew),
+        "ticker": chain.ticker,
+        "spot": float(chain.spot.price),
+        "session_date_et": sess_day.isoformat(),
+        "valuation": chain.valuation.isoformat(),
+        "session_mode": getattr(chain, "session_mode", None),
+        "summary": {
+            "atm_iv_pct": atm_iv_pct,
+            "ref_expiry": ref_pt["expiry"] if ref_pt else None,
+            "ref_dte_days": ref_pt["dte_days"] if ref_pt else None,
+            "rv20_pct": rv20_pct,
+            "vrp_pts": vrp_pts,
+            "skew_25d_pts": skew_ref["skew_pts"] if skew_ref else None,
+            "skew_pc_ratio": skew_ref["pc_ratio"] if skew_ref else None,
+            "skew_ref_expiry": skew_ref["expiry"] if skew_ref else None,
+            "skew_ref_dte_days": skew_ref["dte_days"] if skew_ref else None,
+        },
+        "term_structure": term,
+        "skew_25d": skew,
+        "rv": rv20_info,
+        "iv_rank": iv_rank,
+        "warnings": list(chain.warnings) if getattr(chain, "warnings", None) else [],
+    }

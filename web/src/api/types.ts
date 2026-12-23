@@ -975,3 +975,72 @@ export interface ContourEvolution {
   baseline_spot?: number;
   rows?: ContourEvolutionRow[];
 }
+
+export interface VolSurfacePoint {
+  expiry: string;
+  settlement: string;
+  dte_days: number;
+  atm_iv_pct: number;
+  usable: number;
+}
+
+export interface VolSkewPoint {
+  expiry: string;
+  settlement: string;
+  dte_days: number;
+  put_25d_iv_pct: number;
+  call_25d_iv_pct: number;
+  put_strike: number;
+  call_strike: number;
+  put_delta: number;
+  call_delta: number;
+  skew_pts: number;
+  pc_ratio: number | null;
+}
+
+export interface VolRvInfo {
+  available: boolean;
+  rv20_pct: number | null;
+  source: string;
+  as_of: string;
+}
+
+export interface VolIvRank {
+  available: boolean;
+  samples: number;
+  window: number;
+  min_samples: number;
+  iv_rank: number | null;
+  iv_percentile: number | null;
+  iv_low: number | null;
+  iv_high: number | null;
+  label: string;
+}
+
+export interface VolSurfaceView {
+  available: boolean;
+  ticker: string;
+  spot?: number;
+  session_date_et?: string;
+  valuation?: string;
+  session_mode?: string | null;
+  stale?: boolean;
+  reason?: string;
+  message?: string;
+  summary: {
+    atm_iv_pct: number | null;
+    ref_expiry: string | null;
+    ref_dte_days: number | null;
+    rv20_pct: number | null;
+    vrp_pts: number | null;
+    skew_25d_pts: number | null;
+    skew_pc_ratio: number | null;
+    skew_ref_expiry: string | null;
+    skew_ref_dte_days: number | null;
+  };
+  term_structure: VolSurfacePoint[];
+  skew_25d: VolSkewPoint[];
+  rv: VolRvInfo;
+  iv_rank: VolIvRank;
+  warnings?: string[];
+}

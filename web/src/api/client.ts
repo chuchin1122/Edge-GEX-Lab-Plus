@@ -20,6 +20,7 @@ import type {
   Tickers,
   TosScript,
   UpdateInfo,
+  VolSurfaceView,
 } from "./types";
 
 // VITE_MOCK=1 (npm run dev:mock) answers every call from src/mocks with synthetic data.
@@ -110,4 +111,5 @@ export const api = {
     expiry?: string,
   ) =>
     http<ContourEvolution>(`/api/contour/evolution?${q({ ticker, positions, baseline, range, expiry })}`),
+  volSurface: (ticker: string) => http<VolSurfaceView>(`/api/vol/surface?${q({ ticker })}`),
 };

@@ -1,0 +1,169 @@
+"""Unit tests for gexlab.engine.vol_surface and gexlab.vol_archive."""
+from __future__ import annotations
+
+import math
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+
+from gexlab.engine import bsm, vol_surface
+from gexlab.models import Chain, Contract, Spot
+from gexlab import vol_archive
+
+
+def _mk_contract(
+    symbol: str,
+    strike: float,
+    expiry: date,
+    opt_type: str,
+    iv: float,
+    *,
+    settlement: str = "PM",
+) -> Contract:
+    return Contract(
+        symbol=symbol,
+        root="SPXW" if settlement == "PM" else "SPX",
+        expiry=expiry,
+        strike=strike,
+        type=opt_type,
+        settlement=settlement,
+        oi=1000,
+        volume=100,
+        bid=5.0,
+        ask=5.2,
+        iv=iv,
+        iv_source="vendor",
+        iv_own=iv,
+        iv_own_source="vendor",
+        iv_shared=False,
+        gamma=0.01,
+        gex=1000.0,
+        valid=True,
+    )
+
+
+def _mk_chain(contracts: list[Contract], spot: float = 100.0, val: datetime | None = None) -> Chain:
+    ts = val or datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    return Chain(
+        ticker="SPX",
+        spot=Spot(price=spot, ts=ts, source="schwab", basis="live"),
+        as_of=ts,
+        valuation_ts=ts,
+        feed="schwab",
+        oi_date="2026-12-22",
+        oi_source="schwab",
+        contracts=contracts,
+        warnings=[],
+    )
+
+
+def _find_strike_for_delta(spot: float, t_years: float, iv: float, opt_type: str, target_delta: float) -> float:
+    best_k = spot
+    best_err = 999.0
+    for k in range(70, 131):
+        d = bsm.delta(spot, float(k), t_years, 0.0, iv, opt_type, 0.0)
+        err = abs(d - target_delta)
+        if err < best_err:
+            best_err = err
+            best_k = float(k)
+    return best_k
+
+
+def test_term_structure_and_skew_filters_0dte(tmp_path: Path) -> None:
+    val = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    d0 = date(2026, 12, 23)  # 0DTE -> must be excluded from 25D skew
+    d5 = date(2026, 12, 28)
+    d30 = date(2027, 1, 22)
+
+    t5 = 5.0 / 365.0
+    t30 = 30.0 / 365.0
+    p25_5 = _find_strike_for_delta(100.0, t5, 0.24, "put", -0.25)
+    c25_5 = _find_strike_for_delta(100.0, t5, 0.16, "call", 0.25)
+    p25_30 = _find_strike_for_delta(100.0, t30, 0.22, "put", -0.25)
+    c25_30 = _find_strike_for_delta(100.0, t30, 0.17, "call", 0.25)
+
+    contracts = [
+        # 0DTE contracts (should be filtered from skew)
+        _mk_contract("P0", 99.0, d0, "put", 0.45),
+        _mk_contract("C0", 101.0, d0, "call", 0.30),
+        # 5DTE contracts (99.5 / 100.5 bracket spot cleanly away from 25D wings)
+        _mk_contract("P5A", 99.5, d5, "put", 0.20),
+        _mk_contract("C5A", 100.5, d5, "call", 0.20),
+        _mk_contract("P5S", p25_5, d5, "put", 0.24),
+        _mk_contract("C5S", c25_5, d5, "call", 0.16),
+        # 30DTE contracts
+        _mk_contract("P30A", 99.5, d30, "put", 0.18),
+        _mk_contract("C30A", 100.5, d30, "call", 0.18),
+        _mk_contract("P30S", p25_30, d30, "put", 0.22),
+        _mk_contract("C30S", c25_30, d30, "call", 0.17),
+    ]
+    chain = _mk_chain(contracts, spot=100.0, val=val)
+
+    term = vol_surface.compute_term_structure(chain, cal=None)
+    assert [p["expiry"] for p in term] == [d5.isoformat(), d30.isoformat()]
+    assert term[0]["atm_iv_pct"] == 20.0
+    assert term[1]["atm_iv_pct"] == 18.0
+
+    skew = vol_surface.compute_skew_25d(chain, cal=None)
+    assert d0.isoformat() not in [s["expiry"] for s in skew]
+    assert len(skew) == 2
+    assert skew[0]["skew_pts"] > 0  # Put IV richer than Call IV
+    assert skew[0]["pc_ratio"] > 1.0
+
+
+def test_rv20_and_vrp_calculation(tmp_path: Path) -> None:
+    # Build 25 daily closes with alternating +-1% daily moves
+    closes = [100.0]
+    for i in range(24):
+        closes.append(closes[-1] * (1.01 if i % 2 == 0 else 0.99))
+    rv = vol_surface.compute_rv20_from_closes(closes)
+    assert rv is not None
+    assert 14.0 < rv < 19.0
+    assert vol_surface.compute_rv20_from_closes(closes[:10]) is None
+
+    val = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    d30 = date(2027, 1, 22)
+    chain = _mk_chain(
+        [
+            _mk_contract("P30A", 99.0, d30, "put", 0.20),
+            _mk_contract("C30A", 101.0, d30, "call", 0.20),
+        ],
+        spot=100.0,
+        val=val,
+    )
+    db = tmp_path / "vol_history.db"
+    res = vol_surface.analyze_vol_surface(
+        chain,
+        cal=None,
+        rv20_info={"available": True, "rv20_pct": 15.0, "source": "test", "as_of": "2026-12-22"},
+        db_path=db,
+        archive=True,
+    )
+    assert res["summary"]["atm_iv_pct"] == 20.0
+    assert res["summary"]["rv20_pct"] == 15.0
+    assert res["summary"]["vrp_pts"] == 5.0
+    assert res["iv_rank"]["available"] is False
+    assert res["iv_rank"]["label"] == "Insufficient history (1/252d)"
+
+
+def test_vol_archive_insufficient_then_rank(tmp_path: Path) -> None:
+    db = tmp_path / "vol_history.db"
+    base = date(2026, 11, 1)
+
+    for i in range(10):
+        assert vol_archive.record_daily("SPX", base + timedelta(days=i), 15.0 + i * 0.2, db_path=db)
+    low = vol_archive.iv_rank_stats("SPX", 16.0, db_path=db)
+    assert low["available"] is False
+    assert low["label"] == "Insufficient history (10/252d)"
+
+    # Add 15 more days (total 25 >= 20 min_samples) spanning 15.0 .. 25.0
+    for i in range(10, 25):
+        iv = 15.0 + (i / 24.0) * 10.0
+        vol_archive.record_daily("SPX", base + timedelta(days=i), iv, db_path=db)
+    # Upsert last day explicitly to 25.0
+    vol_archive.record_daily("SPX", base + timedelta(days=24), 25.0, db_path=db)
+
+    stats = vol_archive.iv_rank_stats("SPX", 20.0, db_path=db)
+    assert stats["available"] is True
+    assert stats["samples"] == 25
+    assert math.isclose(stats["iv_rank"], 50.0, abs_tol=0.5)
+    assert stats["iv_percentile"] is not None
