@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from gexlab import config, update_check as U
 
 NOW = datetime(2026, 10, 23, 14, 0, tzinfo=timezone.utc)
-PAGE = "https://github.com/simonro/Edge-GEX-Lab/releases"
+PAGE = f"https://github.com/{config.UPDATE_REPO}/releases"
 
 
 @pytest.fixture

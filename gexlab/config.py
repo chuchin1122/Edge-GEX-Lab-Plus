@@ -12,9 +12,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------- identity
-APP_VERSION = "1.7.2"            # The public release this build is. Bump it before tagging a release: the update check
+APP_VERSION = "2.0.0"            # The public release this build is. Bump it before tagging a release: the update check
                                  # (gexlab/update_check.py) compares it with GitHub's latest release tag.
-UPDATE_REPO = "simonro/Edge-GEX-Lab"  # Where the update check looks for releases (the public repo).
+UPDATE_REPO = "chuchin1122/Edge-Greeks-Lab"  # Where the update check looks for releases (this repository).
 UPDATE_EVERY_H = 24              # At most one update check a day; the answer is cached in CACHE_DIR.
 UPDATE_TIMEOUT_S = 3             # The check gives up after 3 s, silently.
 MODEL_VERSION = "1.1"           # Model/input version, stored on every capture. 1.0 = SPEC math with Alpaca OI for

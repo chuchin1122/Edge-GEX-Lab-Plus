@@ -1,24 +1,21 @@
-> **Edge-Greeks-Lab (Community Fork)**
->
-> Enhanced fork of [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) preserving the original GEX engine, `is_eligible()` gates, storage schemas, and default Live Map / Guidance views while adding read-only structural analytics, VEX & alignment visualization, intraday evolution, and SPX non-RTH refresh.
+# Edge Greeks Lab (`v2.0.0`)
 
-## What's New in Edge-Greeks-Lab
+> **Community fork of [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) (`v1.7.2` / `d606559`).**
+> Extends the upstream local GEX terminal with multi-Greeks analytics, a viewport-fitted Split dealer view, dynamic node classification & intraday velocity, single-frame EOD anchoring, and a dedicated volatility surface panel while keeping the core GEX engine (`contract_gex()`, `finalize()`, `is_eligible()`, `coverage()`) and `gexlab.db` schema intact. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
 
-Compared with upstream `simonro/Edge-GEX-Lab` (`d606559`), this fork adds 22 commits focused on dealer-positioning structure and matrix-based inspection without modifying core GEX calculations (`contract_gex()`, `finalize()`, `is_eligible()`, `coverage()`).
+## Key Additions over Upstream `v1.7.2`
 
 | Area | Key Additions |
 |---|---|
-| **Strike × Expiry Matrix (`ContourMatrix`)** | Read-only `/api/contour/matrix` endpoint and `Classic / Matrix` toggle in **Board** (persisted in `localStorage`). Supports **Magma** (monotonic) and **Diverging** color scales, extreme-cell outlines, selected expiry column highlighting, and a compact 2-row header with a slim 6px dark scrollbar. |
-| **Intraday 0DTE Evolution** | Read-only `/api/contour/evolution` endpoint backed strictly by live `.npz` snapshots (no modeled frames; rejects prior-session fallback via `session_date` validation). Selectable `5m · 15m · 30m · 60m · Open` baselines render inline `Δ%` pills for 0DTE cells (suppressed when a cell is empty or in ETH mode). |
-| **VEX & GEX-VEX Alignment** | Pure Black-Scholes `vanna()` (`gexlab/engine/bsm.py`) with a **0DTE `T < 0.5h` clamp guardrail** (returns `0.0` to avoid `1/sqrt(T)` blowup, surfaced in tooltips). Matrix header adds a **`GEX \| VEX \| Align`** 3-state toggle. The **Align** view maps `aligned_pos`, `aligned_neg`, `diverged`, and `neutral` (`2%` relative noise floor) with `+/+`, `-/-`, `+/-`, `-/+`, `·` notation, a 3-color semantic legend, a live **`Vol drift`** badge (`Falling` / `Rising` / `Flat`), and a `?` reading guide for negative vs. positive spot-IV correlation. |
-| **`CONTOUR STRUCTURE` Card** | Read-only `/api/contour` adapter powered by pinned `nightwatch-contour` (`structural_score` excluded). Displays `dominant_wall`, `vex_peak` (largest absolute net VEX strike across visible expiries), `gex_vex_align`, and local `OI=0 · Vol fallback` notices. |
-| **OI=0 · Volume Fallback (M1)** | When live open interest reports `0` alongside active volume (post-open only), fallback cells reuse volume weighting, display a subtle amber dot indicator, and report visible-range fallback counts. |
-| **SPX ETH / `/ES`-Implied Refresh** | Non-RTH display refresh for SPX using the front `/ES` futures quote (`futures_quote()` with an isolated `ES_ETH` cooldown bucket) and basis anchor (`implied_spx = es_price - basis`). Re-values a shallow copy of the frozen OI/IV chain at `now` (naturally dropping expired 0DTE) without writing to the recorder, DB, or evolution history. Persists the last usable base chain atomically to `data/cache/eth_base_SPX.json` (gitignored) for overnight cold starts; silently falls back when `/ES` is unavailable, stale (>180s), or deviates >15%. Configured via `GEXLAB_ETH_IMPLIED`, `ETH_QUOTE_TTL_S` (30s), `ETH_QUOTE_MAX_AGE_S` (180s), and `ETH_MAX_SPOT_DEV_FRAC` (0.15). |
-| **UI/UX & Engineering Hygiene** | Keep-previous-data (SWR) anti-flicker updates with subtle 220–260ms color transitions and pulse guards (`prefers-reduced-motion` + cell-count cap), unified portal-based dark `<DarkTip>` tooltips with viewport-aware flipping, all-English UI copy, and targeted pytest suites (`test_contour_adapter.py`, `test_contour_evolution.py`, `test_eth_implied.py`, `test_vex.py`). |
+| **Multi-Greeks & Matrix** | Pure Black-Scholes VEX (`bsm.vanna`, with 0DTE `T < 0.5h` clamp guardrail), `GEX \| VEX \| Align` 3-state view with live `Vol drift` context, multi-expiry **`Contour Matrix`** (Magma & Diverging scales, inline genuine 0DTE `Δ%` pills, `OI=0 · Vol fallback` indicators), and the read-only **`ContourCard`** structure panel (`dominant_wall`, `vex_peak`, `gex_vex_align`). |
+| **Split Dealer View** | Viewport-fitted side-by-side **`Split`** layout pairing `Contour Matrix` with the interactive **`Dealer Chart · PULSE`** SVG panel and bidirectional strike hover/pin linking. |
+| **Dynamic Nodes & Single-Frame EOD Anchor** | Node classification (`KING ★`, `Gatekeeper`, `G+`, `G-`, `ATM`), `All \| Top 20 \| Key` focus filter (always keeps `SPOT`/`ATM`, leaves heatmap normalization untouched), 60-minute in-memory rolling velocity ring (`Δ1m / 5m / 15m / 1h` via `/api/nodes/dynamics`), collapsible `Movers` strip with multi-window `Halo` indicator, and atomic single-frame daily EOD snapshot (`eod.npz`) anchoring for pre-market, after-hours, and ETH sessions. |
+| **Volatility & ETH / Futures** | **`Volatility`** panel (IV term structure, 25Δ skew, RV20/VRP, IV Rank/Percentile backed by daily SQLite archive `vol_history.db`), SPX non-RTH **ETH `/ES`-implied** refresh with persisted base-chain fallback, and **`Index / Futures`** equivalent conversion wired across `ContourMatrix`, `ContourCard`, `SplitView`, and EOD banners. |
+| **Brand & UX** | Rebranded `Edge Greeks Lab` visual identity (logo, favicon, title, update banner), unified portal-based `<DarkTip>` tooltips, subtle SWR refresh motion guards, and 100% English dark-terminal UI copy. |
 
-### Additional Dependency (`nightwatch-contour`)
+### Additional Dependency (`nightwatch-contour`) & Development Commands
 
-- **Standard install:** `pip install -r requirements.txt` installs the pinned `nightwatch-contour` package alongside all upstream dependencies.
+- **Install dependencies:** `pip install -r requirements.txt` installs pinned `nightwatch-contour` alongside all upstream dependencies.
 - **Offline / wheelhouse fallback:**
   ```bash
   # On a networked machine
@@ -27,6 +24,16 @@ Compared with upstream `simonro/Edge-GEX-Lab` (`d606559`), this fork adds 22 com
   # On an offline machine
   pip install --no-index --find-links wheelhouse nightwatch-contour
   ```
+- **Verification commands:**
+  ```powershell
+  .\.venv\Scripts\python.exe -m pytest -q
+  npm --prefix web run typecheck
+  npm --prefix web run build
+  ```
+
+### Roadmap
+
+- **Phase 2:** Forward Implied Probability Cone (`P10–90 / P25–75`) and Tempest-style Sigma / Skew upgrades.
 
 ---
 

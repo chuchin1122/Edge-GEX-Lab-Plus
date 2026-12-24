@@ -23,7 +23,7 @@ export default function UpdateBanner({ hidden }: { hidden: boolean }) {
   return (
     <div className="update-banner" role="status">
       <span>
-        <b>Edge GEX Lab {latest} is out</b> (you have v{u.current}).{" "}
+        <b>Edge Greeks Lab {latest} is out</b> (you have v{u.current}).{" "}
         <a href={u.url} target="_blank" rel="noreferrer">
           Release notes
         </a>
