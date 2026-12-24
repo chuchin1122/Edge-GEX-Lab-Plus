@@ -1,6 +1,7 @@
 import { Component, useCallback, useEffect, useState, type ReactNode } from "react";
 import { API_HOST, MOCK, api } from "./api/client";
 import { DemoContext, MetaContext, PresentContext, type TopMeta } from "./components/ui";
+import BrandLogo from "./components/BrandLogo";
 import UpdateBanner from "./components/UpdateBanner";
 import { SourcesBadge, SourcesBanner, SourcesDrawer, useOpenSourcesEvent } from "./components/DataSources";
 import type { DataSources } from "./api/types";
@@ -52,18 +53,6 @@ function usePresentMode(): [boolean, () => void] {
     return () => window.removeEventListener("keydown", onKey);
   }, [toggle]);
   return [present, toggle];
-}
-
-function Mark() {
-  return (
-    <svg className="logo-mark" viewBox="0 0 18 18" aria-hidden>
-      <rect x="9" y="2" width="8" height="3" fill="#78D202" />
-      <rect x="9" y="7.5" width="4.5" height="3" fill="#78D202" />
-      <rect x="2" y="7.5" width="7" height="3" fill="#7E23D3" />
-      <rect x="4.5" y="13" width="4.5" height="3" fill="#7E23D3" />
-      <rect x="8.5" y="0.5" width="1" height="17" fill="#FFFFFF" />
-    </svg>
-  );
 }
 
 class Boundary extends Component<{ children: ReactNode; resetKey: string }, { err: Error | null; key: string }> {
@@ -129,12 +118,7 @@ export default function App() {
         <MetaContext.Provider value={setMeta}>
           <div className={`app ${present ? "present" : ""}`}>
             <header className="topbar">
-              <span className="logo">
-                <Mark />
-                <span>
-                  <em>Edge</em> GEX Lab
-                </span>
-              </span>
+              <BrandLogo />
               <nav className="nav" aria-label="Screens">
                 {NAV.map((n) => (
                   <a key={n.path} href={`#${n.path}${n.path === "/scorecard" ? "" : `?ticker=${ticker}`}`} aria-current={route === n.path ? "page" : undefined}>
