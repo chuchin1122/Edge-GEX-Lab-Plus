@@ -300,6 +300,34 @@ def contour_evolution(
         }
 
 
+@app.get("/api/nodes/dynamics")
+def nodes_dynamics(
+    ticker: str,
+    window: str = Query("5m", pattern="^(1m|5m|15m|1h)$"),
+    range_pct: float = Query(5.0, gt=0, le=10),
+    expiries: str | None = None,
+    preview_eod: bool = False,
+):
+    """Read-only node tiering, multi-window velocity, Movers, Halo, and EOD anchoring."""
+    exp = None
+    if expiries:
+        try:
+            exp = [date.fromisoformat(x.strip()).isoformat() for x in expiries.split(",") if x.strip()]
+        except ValueError:
+            raise HTTPException(400, "expiries must be YYYY-MM-DD, comma separated")
+    try:
+        from gexlab import node_dynamics
+        return node_dynamics.build_node_dynamics(
+            _ticker(ticker),
+            window=window,
+            range_pct=range_pct,
+            expiries=exp,
+            preview_eod=preview_eod,
+        )
+    except SourceError as e:
+        raise _vendor_error(e)
+
+
 try:   # trade guidance (gexlab/guidance); optional, must never take down the core API
     from gexlab.guidance.api import router as _guidance_router
     app.include_router(_guidance_router)

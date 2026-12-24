@@ -12,6 +12,8 @@ import type {
   HeatPositions,
   HeatView,
   Health,
+  NodeDynamicsResponse,
+  NodeWindow,
   Recap,
   Replay,
   ReplayDates,
@@ -112,4 +114,17 @@ export const api = {
   ) =>
     http<ContourEvolution>(`/api/contour/evolution?${q({ ticker, positions, baseline, range, expiry })}`),
   volSurface: (ticker: string) => http<VolSurfaceView>(`/api/vol/surface?${q({ ticker })}`),
+  fetchNodeDynamics: (
+    ticker: string,
+    opts: { window?: NodeWindow; rangePct?: number; expiries?: string[]; previewEod?: boolean } = {},
+  ) =>
+    http<NodeDynamicsResponse>(
+      `/api/nodes/dynamics?${q({
+        ticker,
+        window: opts.window ?? "5m",
+        range_pct: opts.rangePct ?? 5,
+        expiries: opts.expiries && opts.expiries.length > 0 ? opts.expiries.join(",") : undefined,
+        preview_eod: opts.previewEod ? true : undefined,
+      })}`,
+    ),
 };

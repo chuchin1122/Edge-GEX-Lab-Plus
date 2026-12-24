@@ -1,14 +1,16 @@
-"""Unit tests for gexlab.replay_archive sidecar .npz archiver."""
+"""Unit tests for gexlab.replay_archive EOD single-frame snapshot and 60m rolling ring."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
-from gexlab import config, replay_archive
+from gexlab import replay_archive
+
+UTC = timezone.utc
 
 
 @dataclass
@@ -29,48 +31,76 @@ class _DummyCol:
     spot: float
     at_s: float
     book: _DummyBook
+    kind: str = "live"
+    session_mode: str | None = None
 
 
-def _make_col(ts: datetime | None = None) -> _DummyCol:
-    t = ts or datetime(2026, 12, 23, 14, 35, tzinfo=timezone.utc)
+def _make_col(
+    ts: datetime | None = None,
+    *,
+    spot: float = 5805.5,
+    kind: str = "live",
+    session_mode: str | None = None,
+) -> _DummyCol:
+    t = ts or datetime(2026, 12, 23, 15, 35, tzinfo=UTC)  # 10:35 ET (EST)
     book = _DummyBook(
-        K=np.array([5800.0, 5810.0], dtype=np.float64),
-        iv=np.array([0.15, 0.14], dtype=np.float64),
-        sign=np.array([1.0, -1.0], dtype=np.float64),
-        oi=np.array([10000.0, 20000.0], dtype=np.float64),
-        vol=np.array([500.0, 800.0], dtype=np.float64),
+        K=np.array([5800.0, 5810.0], dtype=np.float32),
+        iv=np.array([0.15, 0.14], dtype=np.float32),
+        sign=np.array([1, -1], dtype=np.int8),
+        oi=np.array([10000.0, 20000.0], dtype=np.float32),
+        vol=np.array([500.0, 800.0], dtype=np.float32),
         settle_s=np.array([t.timestamp() + 3600.0, t.timestamp() + 3600.0], dtype=np.float64),
-        exp=np.array([0, 0], dtype=np.int32),
+        exp=np.array([0, 0], dtype=np.int16),
         expiries=["2026-12-23"],
     )
-    return _DummyCol(t=t, spot=5805.5, at_s=t.timestamp(), book=book)
+    return _DummyCol(t=t, spot=spot, at_s=t.timestamp(), book=book, kind=kind, session_mode=session_mode)
 
 
-def test_archive_column_writes_valid_npz(tmp_path: Path, monkeypatch) -> None:
+def test_archive_column_writes_single_eod_and_overwrites_atomically(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("GEXLAB_DEMO", raising=False)
     monkeypatch.delenv("GEXLAB_REPLAY_ARCHIVE", raising=False)
     monkeypatch.delenv("REPLAY_TICKERS", raising=False)
     replay_archive.reset_prune_cache()
+    replay_archive.reset_ring_cache()
 
-    col = _make_col()
     day = date(2026, 12, 23)
-    ok = replay_archive.archive_column("SPX", day, col, base_dir=tmp_path, max_days=30)
-    assert ok is True
+    c1 = _make_col(datetime(2026, 12, 23, 15, 30, tzinfo=UTC), spot=5800.0)  # 10:30 ET
+    c2 = _make_col(datetime(2026, 12, 23, 20, 49, tzinfo=UTC), spot=5812.0)  # 15:49 ET -> not final
+    c3 = _make_col(datetime(2026, 12, 23, 20, 50, tzinfo=UTC), spot=5815.5)  # 15:50 ET -> final close
 
-    out = tmp_path / "2026-12-23" / "t_SPX" / "1435.npz"
-    assert out.exists()
-    with np.load(out, allow_pickle=False) as z:
-        assert int(z["v"]) == 1
-        assert float(z["spot"]) == 5805.5
-        assert [str(e) for e in z["expiries"]] == ["2026-12-23"]
-        assert np.allclose(z["K"], col.book.K)
-        assert np.allclose(z["oi"], col.book.oi)
+    assert replay_archive.archive_column("SPX", day, c1, base_dir=tmp_path, max_days=30) is True
+    assert replay_archive.archive_column("SPX", day, c2, base_dir=tmp_path, max_days=30) is True
+
+    # Only eod.npz exists (never <HHMM>.npz)
+    files = sorted(p.name for p in (tmp_path / "2026-12-23" / "t_SPX").iterdir())
+    assert files == ["eod.npz"]
+
+    eod_mid = replay_archive.load_latest_eod("SPX", base_dir=tmp_path)
+    assert eod_mid is not None
+    assert eod_mid["day"] == day
+    assert eod_mid["spot"] == 5812.0
+    assert eod_mid["t_et_min"] == 949
+    assert eod_mid["is_final_close"] is False
+
+    # Final close (>= 15:50 ET) sets is_final_close = True and overwrites same file
+    assert replay_archive.archive_column("SPX", day, c3, base_dir=tmp_path, max_days=30) is True
+    files_after = sorted(p.name for p in (tmp_path / "2026-12-23" / "t_SPX").iterdir())
+    assert files_after == ["eod.npz"]
+
+    eod_final = replay_archive.load_latest_eod("SPX", base_dir=tmp_path)
+    assert eod_final is not None
+    assert eod_final["spot"] == 5815.5
+    assert eod_final["t_et_min"] == 950
+    assert eod_final["is_final_close"] is True
+    assert np.allclose(eod_final["book"].K, c3.book.K)
+    assert np.allclose(eod_final["book"].oi, c3.book.oi)
 
 
-def test_archive_column_skips_demo_and_unlisted_ticker(tmp_path: Path, monkeypatch) -> None:
+def test_archive_column_filters_demo_ticker_kind_and_eth(tmp_path: Path, monkeypatch) -> None:
     replay_archive.reset_prune_cache()
-    col = _make_col()
+    replay_archive.reset_ring_cache()
     day = date(2026, 12, 23)
+    col = _make_col()
 
     monkeypatch.setenv("GEXLAB_DEMO", "1")
     assert replay_archive.archive_column("SPX", day, col, base_dir=tmp_path) is False
@@ -79,13 +109,76 @@ def test_archive_column_skips_demo_and_unlisted_ticker(tmp_path: Path, monkeypat
     monkeypatch.setenv("GEXLAB_DEMO", "0")
     monkeypatch.setenv("REPLAY_TICKERS", "SPX,SPY")
     assert replay_archive.archive_column("AAPL", day, col, base_dir=tmp_path) is False
+    assert replay_archive.archive_column("SPY", day, _make_col(kind="held"), base_dir=tmp_path) is False
+    assert replay_archive.archive_column("SPY", day, _make_col(kind="modeled"), base_dir=tmp_path) is False
+    assert replay_archive.archive_column("SPY", day, _make_col(session_mode="eth_es_implied"), base_dir=tmp_path) is False
+    assert list(tmp_path.rglob("*.npz")) == []
+    assert replay_archive.get_live_ring("SPY", day) == []
+
     assert replay_archive.archive_column("SPY", day, col, base_dir=tmp_path) is True
+    assert len(replay_archive.get_live_ring("SPY", day)) == 1
+
+
+def test_rolling_ring_isolation_dedup_and_65m_trim(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GEXLAB_DEMO", "0")
+    monkeypatch.delenv("REPLAY_TICKERS", raising=False)
+    replay_archive.reset_prune_cache()
+    replay_archive.reset_ring_cache()
+
+    day1 = date(2026, 12, 22)
+    day2 = date(2026, 12, 23)
+    t0 = datetime(2026, 12, 23, 15, 0, tzinfo=UTC)
+
+    # Frame on day1 and another ticker must stay isolated
+    replay_archive.archive_column("SPY", day1, _make_col(t0 - timedelta(days=1), spot=580.0), base_dir=tmp_path)
+    replay_archive.archive_column("QQQ", day2, _make_col(t0, spot=510.0), base_dir=tmp_path)
+
+    # Populate 80 minutes on SPY day2 + duplicate update on t0+70m
+    for m in range(0, 81, 10):
+        replay_archive.archive_column("SPY", day2, _make_col(t0 + timedelta(minutes=m), spot=580.0 + m), base_dir=tmp_path)
+    replay_archive.archive_column("SPY", day2, _make_col(t0 + timedelta(minutes=70), spot=999.0), base_dir=tmp_path)
+
+    ring_spy_d2 = replay_archive.get_live_ring("SPY", day2)
+    ring_spy_d1 = replay_archive.get_live_ring("SPY", day1)
+    ring_qqq_d2 = replay_archive.get_live_ring("QQQ", day2)
+
+    assert len(ring_spy_d1) == 1
+    assert len(ring_qqq_d2) == 1
+
+    # Retention window is 65m from t0+80m => cutoff is t0+15m => keeps 20,30,40,50,60,70,80
+    spots = [c.spot for c in ring_spy_d2]
+    assert spots == [600.0, 610.0, 620.0, 630.0, 640.0, 999.0, 660.0]
+
+
+def test_load_latest_eod_day_bounds_and_skips_legacy_hhmm(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GEXLAB_DEMO", "0")
+    monkeypatch.delenv("REPLAY_TICKERS", raising=False)
+    replay_archive.reset_prune_cache()
+    replay_archive.reset_ring_cache()
+
+    d1 = date(2026, 12, 21)
+    d2 = date(2026, 12, 22)
+    d3 = date(2026, 12, 23)
+
+    replay_archive.archive_column("SPX", d1, _make_col(datetime(2026, 12, 21, 20, 55, tzinfo=UTC), spot=5700.0), base_dir=tmp_path)
+    replay_archive.archive_column("SPX", d2, _make_col(datetime(2026, 12, 22, 20, 55, tzinfo=UTC), spot=5750.0), base_dir=tmp_path)
+
+    # Newer folder containing only legacy HHMM.npz must be skipped cleanly
+    legacy_dir = tmp_path / d3.isoformat() / "t_SPX"
+    legacy_dir.mkdir(parents=True)
+    (legacy_dir / "1600.npz").write_bytes(b"legacy")
+
+    assert replay_archive.load_latest_eod("SPX", before_day=d3, allow_same_day=True, base_dir=tmp_path)["day"] == d2
+    assert replay_archive.load_latest_eod("SPX", before_day=d2, allow_same_day=False, base_dir=tmp_path)["day"] == d1
+    assert replay_archive.load_latest_eod("SPX", before_day=d1, allow_same_day=False, base_dir=tmp_path) is None
+    assert replay_archive.load_latest_eod("NDX", base_dir=tmp_path) is None
 
 
 def test_archive_column_swallows_errors_and_warns(tmp_path: Path, monkeypatch, caplog) -> None:
     monkeypatch.setenv("GEXLAB_DEMO", "0")
     monkeypatch.delenv("REPLAY_TICKERS", raising=False)
     replay_archive.reset_prune_cache()
+    replay_archive.reset_ring_cache()
 
     col = _make_col()
     day = date(2026, 12, 23)
@@ -101,7 +194,6 @@ def test_prune_keeps_only_newest_max_days(tmp_path: Path) -> None:
     days = [f"2026-11-{d:02d}" for d in range(1, 36)]  # 35 session folders
     for d in days:
         (tmp_path / d / "t_SPX").mkdir(parents=True)
-    # Non-date directory must never be touched
     keep_other = tmp_path / "notes"
     keep_other.mkdir()
 

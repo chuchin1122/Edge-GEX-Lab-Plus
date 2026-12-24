@@ -6,11 +6,25 @@ import type {
   ContourEvolutionRow,
   ContourMatrixData,
   HeatPositions,
+  NodeDynamicsResponse,
+  NodeDynamicsRow,
+  NodeFilterMode,
+  NodeWindow,
   VolDrift,
 } from "../api/types";
 import { strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, usePrefersReducedMotion } from "../lib/hooks";
+import {
+  EodAnchorBanner,
+  formatDeltaGex,
+  HaloDot,
+  MoversStrip,
+  NODE_WINDOWS,
+  NodeRoleStack,
+  readPreviewEodFromUrl,
+  velocityReasonLabel,
+} from "./NodeDynamicsBar";
 import { DarkTip } from "./ui";
 import "./ContourMatrix.css";
 
@@ -171,6 +185,12 @@ export default function ContourMatrix({
   highlightedStrike = null,
   onStrikeHover,
   onStrikeClick,
+  nodeDynamics,
+  nodeDynamicsLoading,
+  nodeWindow,
+  onNodeWindowChange,
+  nodeFilter,
+  onNodeFilterChange,
 }: {
   ticker: string;
   positions: HeatPositions;
@@ -183,11 +203,31 @@ export default function ContourMatrix({
   highlightedStrike?: number | null;
   onStrikeHover?: (strike: number | null) => void;
   onStrikeClick?: (strike: number) => void;
+  nodeDynamics?: NodeDynamicsResponse | null;
+  nodeDynamicsLoading?: boolean;
+  nodeWindow?: NodeWindow;
+  onNodeWindowChange?: (w: NodeWindow) => void;
+  nodeFilter?: NodeFilterMode;
+  onNodeFilterChange?: (f: NodeFilterMode) => void;
 }) {
   const [metric, setMetricState] = useState<MetricMode>(readMetric);
   const [scale, setScaleState] = useState<ScaleMode>(() => (readMetric() === "vex" ? "diverging" : readScale()));
   const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
+  const [localNodeWindow, setLocalNodeWindow] = useState<NodeWindow>("5m");
+  const [localNodeFilter, setLocalNodeFilter] = useState<NodeFilterMode>("all");
   const [helpOpen, setHelpOpen] = useState(false);
+  const previewEod = useMemo(() => readPreviewEodFromUrl(), []);
+  const isNdControlled = nodeDynamics !== undefined;
+  const activeNodeWindow: NodeWindow = nodeWindow ?? localNodeWindow;
+  const activeNodeFilter: NodeFilterMode = nodeFilter ?? localNodeFilter;
+  const setActiveNodeWindow = (w: NodeWindow) => {
+    if (onNodeWindowChange) onNodeWindowChange(w);
+    else setLocalNodeWindow(w);
+  };
+  const setActiveNodeFilter = (f: NodeFilterMode) => {
+    if (onNodeFilterChange) onNodeFilterChange(f);
+    else setLocalNodeFilter(f);
+  };
   const prefersReducedMotion = usePrefersReducedMotion();
   const motionEnabled = !prefersReducedMotion;
   const [pulsingCells, setPulsingCells] = useState<Record<string, PulseKind>>({});
@@ -291,7 +331,46 @@ export default function ContourMatrix({
     }
     return map;
   }, [evoActive, evo]);
+  const selExpKey = selectedExpiries.join(",");
+  const ndLocalRes = useAsync<NodeDynamicsResponse>(
+    () =>
+      api.fetchNodeDynamics(ticker, {
+        window: activeNodeWindow,
+        rangePct,
+        expiries: selectedExpiries,
+        previewEod,
+      }),
+    [ticker, activeNodeWindow, rangePct, selExpKey, refreshKey, previewEod],
+    !isNdControlled,
+  );
+  const ndRaw = isNdControlled ? nodeDynamics : ndLocalRes.data;
+  const nd = ndRaw && ndRaw.ticker === ticker ? ndRaw : null;
+  const ndLoading = isNdControlled ? Boolean(nodeDynamicsLoading) : ndLocalRes.loading;
+  const ndByStrike = useMemo(() => {
+    const map = new Map<number, NodeDynamicsRow>();
+    if (nd?.rows) {
+      for (const r of nd.rows) map.set(Math.round(r.strike * 10000) / 10000, r);
+    }
+    return map;
+  }, [nd]);
+
   const spotIdx = spot !== undefined ? strikes.findIndex((k) => k <= spot) : -1;
+  const visibleStrikeIndices = useMemo(() => {
+    if (activeNodeFilter === "all" || !nd || ndByStrike.size === 0) {
+      return strikes.map((_, i) => i);
+    }
+    return strikes
+      .map((k, i) => ({ k, i }))
+      .filter(({ k, i }) => {
+        if (i === spotIdx) return true;
+        const nr = ndByStrike.get(Math.round(k * 10000) / 10000);
+        if (!nr) return false;
+        if (nr.roles.includes("ATM")) return true;
+        if (activeNodeFilter === "top20") return nr.rank_abs <= 20;
+        return nr.roles.length > 0;
+      })
+      .map(({ i }) => i);
+  }, [strikes, spotIdx, activeNodeFilter, nd, ndByStrike]);
   const spotOutOfRange =
     spot !== undefined && strikes.length > 0 && (spot > strikes[0] || spot < strikes[strikes.length - 1]);
   const selectedSet = useMemo(() => new Set(selectedExpiries), [selectedExpiries]);
@@ -542,7 +621,7 @@ export default function ContourMatrix({
   const visibleCellCount = strikes.length * expirations.length;
   const cellInterpOn = metric !== "align" && motionEnabled && visibleCellCount <= CELL_INTERP_OFF_THRESHOLD;
   const cellInterpCompact = cellInterpOn && visibleCellCount > CELL_INTERP_COMPACT_THRESHOLD;
-  const isRefreshing = Boolean(res.loading || (metric === "gex" && zeroDteExpiry && evoRes.loading));
+  const isRefreshing = Boolean(res.loading || ndLoading || (metric === "gex" && zeroDteExpiry && evoRes.loading));
   const wrapCls = `cm-wrap${cellInterpOn ? " cm-motion" : ""}${cellInterpCompact ? " cm-motion-compact" : ""}`;
   const metricLabel = metric === "vex" ? "net_vex" : "net_gex";
   const scaleHelpText =
@@ -623,6 +702,31 @@ export default function ContourMatrix({
             </div>
           )}
 
+          <div className="seg cm-nd-win-seg" role="group" aria-label="Node velocity window">
+            <span className="cm-seg-prefix">Δ</span>
+            {NODE_WINDOWS.map((w) => {
+              const wm = nd?.windows_meta?.[w];
+              const avail = wm ? wm.available : true;
+              const tip = wm
+                ? wm.available
+                  ? `Δ${w} velocity (actual ${Math.round(wm.actual_elapsed_s ?? 0)}s)`
+                  : `Δ${w} unavailable: ${velocityReasonLabel(nd?.velocity_reason, w)}`
+                : `Δ${w} velocity`;
+              return (
+                <button
+                  key={w}
+                  type="button"
+                  className={!avail ? "is-unavail" : undefined}
+                  aria-pressed={activeNodeWindow === w}
+                  onClick={() => setActiveNodeWindow(w)}
+                  title={tip}
+                >
+                  {w}
+                </button>
+              );
+            })}
+          </div>
+
           <span
             className={`cm-sync-dot${isRefreshing ? " is-syncing" : ""}`}
             aria-label={isRefreshing ? "Refreshing matrix" : "Matrix synced"}
@@ -631,6 +735,16 @@ export default function ContourMatrix({
         </div>
 
         <div className="cm-status-right">
+          {nd && !nd.velocity_available && (
+            <DarkTip
+              text={`Δ${activeNodeWindow} velocity unavailable: ${velocityReasonLabel(nd.velocity_reason, activeNodeWindow)}`}
+              clickToggle
+            >
+              <span className="cm-badge muted" tabIndex={0}>
+                Δ{activeNodeWindow}: {velocityReasonLabel(nd.velocity_reason, activeNodeWindow)}
+              </span>
+            </DarkTip>
+          )}
           {isEthImplied && ethImplied ? (
             <DarkTip
               text={`ETH / ES-implied mode (non-RTH): live ${ethImplied.futures_symbol} (${ethImplied.futures_price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) minus ${ethImplied.basis_source.replace(/_/g, " ")} basis (${ethImplied.basis >= 0 ? "+" : ""}${ethImplied.basis.toFixed(2)}) = implied SPX ${ethImplied.implied_spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Recomputed over frozen OI/IV (not live RTH option quotes); 0DTE intraday Δ% is paused outside RTH.`}
@@ -783,6 +897,25 @@ export default function ContourMatrix({
         </div>
 
         <div className="cm-scale-right">
+          <div className="seg cm-nd-filter-seg" role="group" aria-label="Node filter">
+            {(["all", "top20", "key"] as const).map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={activeNodeFilter === mode}
+                onClick={() => setActiveNodeFilter(mode)}
+                title={
+                  mode === "all"
+                    ? "Show all strikes in range"
+                    : mode === "top20"
+                      ? "Show Top 20 strikes by |net GEX| (always keeps SPOT/ATM)"
+                      : "Show key role nodes only: KING, G+, G-, GK, ATM"
+                }
+              >
+                {mode === "all" ? "All" : mode === "top20" ? "Top 20" : "Key"}
+              </button>
+            ))}
+          </div>
           {shortWindowText && (
             <DarkTip text={fullWindowTitle} clickToggle>
               <span className="cm-meta" tabIndex={0}>
@@ -841,6 +974,21 @@ export default function ContourMatrix({
         </div>
       </div>
 
+      {nd?.eod_anchor?.active && <EodAnchorBanner anchor={nd.eod_anchor} fut={fut} />}
+      {nd && (
+        <MoversStrip
+          movers={nd.movers}
+          window={activeNodeWindow}
+          visible={Boolean(nd.velocity_available)}
+          activeStrike={highlightedStrike}
+          fut={fut}
+          onSelectStrike={(k) => {
+            onStrikeHover?.(k);
+            onStrikeClick?.(k);
+          }}
+        />
+      )}
+
       <div className="cm-box" ref={boxRef} style={{ maxHeight: Math.max(320, height - 62) }} onMouseLeave={() => { setHover(null); onStrikeHover?.(null); }}>
         <div className={`cm-refresh-line${isRefreshing ? " is-syncing" : ""}`} aria-hidden="true" />
         <table>
@@ -865,11 +1013,21 @@ export default function ContourMatrix({
               <th className="net">
                 Net<small>visible</small>
               </th>
+              <th className="cm-delta-col" title={`Node net GEX delta over ${activeNodeWindow} window`}>
+                Δ{activeNodeWindow}
+                <small>
+                  {nd?.windows_meta?.[activeNodeWindow]?.available
+                    ? `${Math.round(nd.windows_meta[activeNodeWindow].actual_elapsed_s ?? 0)}s`
+                    : "vel"}
+                </small>
+              </th>
             </tr>
           </thead>
           <tbody>
-            {strikes.map((k, i) => {
+            {visibleStrikeIndices.map((i) => {
+              const k = strikes[i];
               const er = evoByStrike.get(Math.round(k * 10000) / 10000);
+              const nr = ndByStrike.get(Math.round(k * 10000) / 10000);
               const isLinked = highlightedStrike != null && Math.abs(highlightedStrike - k) < 1e-4;
               const rowCls = `${i === spotIdx ? "cm-spot" : ""}${isLinked ? " cm-row-linked" : ""}`.trim();
               return (
@@ -881,7 +1039,8 @@ export default function ContourMatrix({
                 style={onStrikeClick ? { cursor: "pointer" } : undefined}
               >
                 <td className="k">
-                  {fut ? futPx(toFut(k, fut)) : fmtStrike(k)}
+                  <span className="cm-k-text">{fut ? futPx(toFut(k, fut)) : fmtStrike(k)}</span>
+                  <NodeRoleStack roles={nr?.roles} />
                   {i === spotIdx && <span className="hb-lbl sp">SPOT {spotText}</span>}
                 </td>
                 {expirations.map((exp, j) => {
@@ -995,6 +1154,31 @@ export default function ContourMatrix({
                     </td>
                   );
                 })()}
+                <td
+                  className={`cm-delta-col cm-trend-${nr?.trend ?? "flat"}`}
+                  title={
+                    nr
+                      ? [
+                          `Strike ${fmtStrike(nr.strike)}${nr.roles.length ? ` [${nr.roles.join(", ")}]` : ""}`,
+                          `${nr.pct_of_king.toFixed(1)}% of King (rank #${nr.rank_abs})`,
+                          nd?.velocity_available
+                            ? `Δ${activeNodeWindow}: ${formatDeltaGex(nr.delta_gex)}${nr.delta_pct_abs !== null ? ` (${nr.delta_pct_abs >= 0 ? "+" : ""}${nr.delta_pct_abs.toFixed(1)}%)` : ""} · ${nr.trend}`
+                            : `Velocity: ${velocityReasonLabel(nd?.velocity_reason, activeNodeWindow)}`,
+                          nd?.windows_meta?.[activeNodeWindow]?.actual_elapsed_s != null
+                            ? `Elapsed: ${Math.round(nd.windows_meta[activeNodeWindow].actual_elapsed_s ?? 0)}s`
+                            : null,
+                          nr.halo ? `Halo: ${nr.halo}` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" | ")
+                      : undefined
+                  }
+                >
+                  <span className="cm-delta-val">
+                    {nd?.velocity_available && nr ? formatDeltaGex(nr.delta_gex) : "—"}
+                    <HaloDot halo={nr?.halo} windowLabel={activeNodeWindow} />
+                  </span>
+                </td>
               </tr>
               );
             })}
@@ -1061,6 +1245,19 @@ export default function ContourMatrix({
                 OI=0 · Vol fallback — estimated from today&apos;s volume only (not overnight OI).
               </div>
             )}
+            {(() => {
+              const nr = ndByStrike.get(Math.round(hover.strike * 10000) / 10000);
+              if (!nr) return null;
+              return (
+                <div className="cm-tip-muted">
+                  node: {nr.roles.length ? nr.roles.join("/") : `#${nr.rank_abs}`} · {nr.pct_of_king.toFixed(1)}% of King
+                  {nd?.velocity_available
+                    ? ` · Δ${activeNodeWindow} ${formatDeltaGex(nr.delta_gex)} (${nr.trend})`
+                    : ""}
+                  {nr.halo ? ` · Halo ${nr.halo}` : ""}
+                </div>
+              );
+            })()}
             {hover.evo && (
               <>
                 <div className="cm-tip-muted">

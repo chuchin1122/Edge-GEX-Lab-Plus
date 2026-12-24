@@ -392,8 +392,61 @@
   background: #000;
   z-index: 1;
   white-space: nowrap;
-  padding-right: 16px;
+  padding-right: 8px;
   width: 1%;
+}
+
+.cm-k-text {
+  vertical-align: middle;
+}
+
+.cm-nd-win-seg .cm-seg-prefix {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 3px 0 5px;
+  color: var(--muted, #9aa4b8);
+  font: 700 10px/1 "JetBrains Mono", ui-monospace, monospace;
+}
+
+.cm-nd-win-seg button.is-unavail {
+  opacity: 0.48;
+}
+
+.cm-box th.cm-delta-col,
+.cm-box td.cm-delta-col {
+  border-left: 1px solid rgba(148, 163, 184, 0.16);
+  text-align: right;
+  white-space: nowrap;
+  width: 1%;
+  padding: 3px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.cm-delta-val {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+}
+
+.cm-box td.cm-trend-building {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.cm-box td.cm-trend-fading {
+  color: #fda4af;
+  background: rgba(244, 63, 94, 0.08);
+}
+
+.cm-box td.cm-trend-flip {
+  color: #fde047;
+  background: rgba(250, 204, 21, 0.12);
+  font-weight: 600;
+}
+
+.cm-box td.cm-trend-flat {
+  color: var(--muted-2, #7a7686);
 }
 
 .cm-box th.k {

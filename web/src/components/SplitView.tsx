@@ -6,6 +6,11 @@ import type {
   HeatCandle,
   HeatMap,
   HeatPositions,
+  NodeDynamicsResponse,
+  NodeDynamicsRow,
+  NodeFilterMode,
+  NodeRole,
+  NodeWindow,
   VolDrift,
 } from "../api/types";
 import { gex, strike as fmtStrike } from "../lib/format";
@@ -13,6 +18,13 @@ import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, useMeasure } from "../lib/hooks";
 import ContourMatrix from "./ContourMatrix";
 import { groupBars } from "./HeatViews";
+import {
+  formatDeltaGex,
+  formatRoleSymbol,
+  HaloDot,
+  readPreviewEodFromUrl,
+  roleColor,
+} from "./NodeDynamicsBar";
 import { DarkTip } from "./ui";
 import "./SplitView.css";
 
@@ -57,10 +69,13 @@ export default function SplitView({
   volDrift?: VolDrift | null;
 }) {
   const [tf, setTf] = useState<number>(5);
+  const [nodeWindow, setNodeWindow] = useState<NodeWindow>("5m");
+  const [nodeFilter, setNodeFilter] = useState<NodeFilterMode>("all");
   const [hoverStrike, setHoverStrike] = useState<number | null>(null);
   const [pinnedStrike, setPinnedStrike] = useState<number | null>(null);
   const [hoverBarIdx, setHoverBarIdx] = useState<number | null>(null);
   const [svgWrapRef, svgSize] = useMeasure<HTMLDivElement>();
+  const previewEod = useMemo(() => readPreviewEodFromUrl(), []);
 
   useEffect(() => {
     setHoverStrike(null);
@@ -90,10 +105,30 @@ export default function SplitView({
     [ticker, positions, rangePct, refreshKey],
     true,
   );
+  const nodeDynQ = useAsync<NodeDynamicsResponse>(
+    () =>
+      api.fetchNodeDynamics(ticker, {
+        window: nodeWindow,
+        rangePct,
+        expiries: selectedExpiries,
+        previewEod,
+      }),
+    [ticker, nodeWindow, rangePct, ek, refreshKey, previewEod],
+    true,
+  );
 
   const hm = heatQ.data && heatQ.data.ticker === ticker ? heatQ.data : null;
   const ct = contourQ.data && contourQ.data.ticker === ticker ? contourQ.data : null;
   const mx = matrixQ.data && matrixQ.data.ticker === ticker ? matrixQ.data : null;
+  const nd = nodeDynQ.data && nodeDynQ.data.ticker === ticker ? nodeDynQ.data : null;
+
+  const ndByStrike = useMemo(() => {
+    const map = new Map<number, NodeDynamicsRow>();
+    if (nd?.rows) {
+      for (const r of nd.rows) map.set(Math.round(r.strike * 10000) / 10000, r);
+    }
+    return map;
+  }, [nd]);
 
   const bars: HeatCandle[] = useMemo(() => {
     const raw = hm?.candles?.bars ?? [];
@@ -206,8 +241,52 @@ export default function SplitView({
       });
     }
 
-    return out;
-  }, [mx, hm, ct]);
+    // Node Dynamics roles (KING, G+, G-, GK, ATM) synced with left Matrix
+    // Prefer ND badges over redundant Top +GEX / Top -GEX / Call Wall / Put Wall lines on the same strike.
+    if (nd?.rows) {
+      for (const r of nd.rows) {
+        if (!r.roles.length) continue;
+        const primary: NodeRole = r.roles[0];
+        const tag = `${formatRoleSymbol(primary)}${r.roles.length > 1 ? "+" : ""}`;
+        const velPart = nd.velocity_available
+          ? ` | Δ${nodeWindow}: ${formatDeltaGex(r.delta_gex)} (${r.trend})`
+          : "";
+        const strikeKey = r.strike.toFixed(2);
+        // Remove duplicate generic wall line at the same strike to prevent overlapping SVG pill tags.
+        for (let idx = out.length - 1; idx >= 0; idx--) {
+          if (
+            out[idx].strike.toFixed(2) === strikeKey &&
+            (out[idx].id === "gex_pos" ||
+              out[idx].id === "gex_neg" ||
+              out[idx].id === "call_wall" ||
+              out[idx].id === "put_wall" ||
+              out[idx].id === "dom_wall")
+          ) {
+            out.splice(idx, 1);
+          }
+        }
+        push({
+          id: `nd_${primary}`,
+          label: tag,
+          strike: r.strike,
+          color: roleColor(primary),
+          dash: primary === "ATM" ? "2 3" : primary === "GK" ? "4 3" : undefined,
+          kind: primary === "G-" ? "accel" : primary === "ATM" ? "flip" : "sticky",
+          detail: `${r.roles.join("/")} · ${r.pct_of_king.toFixed(1)}% of King (rank #${r.rank_abs})${velPart}${r.halo ? ` · Halo ${r.halo}` : ""}`,
+        });
+      }
+    }
+
+    if (nodeFilter === "all" || !nd || ndByStrike.size === 0) return out;
+    return out.filter((lvl) => {
+      if (lvl.id === "flip" || lvl.id === "nd_ATM") return true;
+      const nr = ndByStrike.get(Math.round(lvl.strike * 10000) / 10000);
+      if (!nr) return nodeFilter === "top20";
+      if (nr.roles.includes("ATM")) return true;
+      if (nodeFilter === "top20") return nr.rank_abs <= 20;
+      return nr.roles.length > 0;
+    });
+  }, [mx, hm, ct, nd, ndByStrike, nodeFilter, nodeWindow]);
 
   const W = Math.max(280, Math.floor(svgSize.width || 560));
   const H = Math.max(220, Math.floor(svgSize.height || Math.max(320, height - 110)));
@@ -249,6 +328,8 @@ export default function SplitView({
   const hoverBar = hoverBarIdx != null ? bars[hoverBarIdx] : null;
   const latestBar = bars.length > 0 ? bars[bars.length - 1] : null;
   const shownBar = hoverBar ?? latestBar;
+  const activeNdRow =
+    activeStrike != null ? ndByStrike.get(Math.round(activeStrike * 10000) / 10000) ?? null : null;
 
   return (
     <div className="sv-wrap">
@@ -265,6 +346,12 @@ export default function SplitView({
           highlightedStrike={activeStrike}
           onStrikeHover={setHoverStrike}
           onStrikeClick={togglePin}
+          nodeDynamics={nd}
+          nodeDynamicsLoading={nodeDynQ.loading}
+          nodeWindow={nodeWindow}
+          onNodeWindowChange={setNodeWindow}
+          nodeFilter={nodeFilter}
+          onNodeFilterChange={setNodeFilter}
         />
       </div>
 
@@ -284,17 +371,27 @@ export default function SplitView({
               </button>
             )}
           </span>
-          <div className="sv-tfs" role="group" aria-label="Candle timeframe">
-            {TFS.map((t) => (
-              <button
-                key={t}
-                type="button"
-                className={`sv-tf-btn${tf === t ? " is-active" : ""}`}
-                onClick={() => setTf(t)}
+          <div className="sv-head-right">
+            {nd?.eod_anchor?.active && (
+              <span
+                className="sv-eod-chip"
+                title={`EOD anchored to ${nd.eod_anchor.snapshot_date ?? "N/A"}`}
               >
-                {t === 60 ? "1H" : `${t}m`}
-              </button>
-            ))}
+                EOD {nd.eod_anchor.snapshot_date ?? "—"}
+              </span>
+            )}
+            <div className="sv-tfs" role="group" aria-label="Candle timeframe">
+              {TFS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={`sv-tf-btn${tf === t ? " is-active" : ""}`}
+                  onClick={() => setTf(t)}
+                >
+                  {t === 60 ? "1H" : `${t}m`}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -302,7 +399,24 @@ export default function SplitView({
           {shownBar && (
             <div className="sv-readout">
               O {priceLabel(shownBar.o, fut)}  H {priceLabel(shownBar.h, fut)}  L {priceLabel(shownBar.l, fut)}  C {priceLabel(shownBar.c, fut)}
-              {hm?.candles?.label ? `  · ${hm.candles.label}` : ""}
+              {activeNdRow && (
+                <span className="sv-nd-readout">
+                  {" · "}
+                  {activeNdRow.roles.length > 0 && (
+                    <b style={{ color: roleColor(activeNdRow.roles[0]) }}>
+                      {activeNdRow.roles.map(formatRoleSymbol).join("/")}
+                    </b>
+                  )}{" "}
+                  {activeNdRow.pct_of_king.toFixed(1)}%K
+                  {nd?.velocity_available && (
+                    <>
+                      {" "}Δ{nodeWindow} {formatDeltaGex(activeNdRow.delta_gex)}
+                      <HaloDot halo={activeNdRow.halo} windowLabel={nodeWindow} />
+                    </>
+                  )}
+                </span>
+              )}
+              {!activeNdRow && hm?.candles?.label ? `  · ${hm.candles.label}` : ""}
             </div>
           )}
 
@@ -374,6 +488,7 @@ export default function SplitView({
                     onMouseLeave={() => setHoverStrike(null)}
                     onClick={() => togglePin(lvl.strike)}
                   >
+                    <title>{`${lvl.label} @ ${priceLabel(lvl.strike, fut)}: ${lvl.detail}`}</title>
                     <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="transparent" strokeWidth={8} />
                     <line
                       x1={padL}

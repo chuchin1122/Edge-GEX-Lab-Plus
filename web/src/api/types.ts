@@ -1044,3 +1044,78 @@ export interface VolSurfaceView {
   iv_rank: VolIvRank;
   warnings?: string[];
 }
+
+// ---------- dynamic nodes (/api/nodes/dynamics, read-only)
+export type NodeWindow = "1m" | "5m" | "15m" | "1h";
+export type NodeFilterMode = "all" | "top20" | "key";
+export type NodeRole = "KING" | "G+" | "G-" | "GK" | "ATM";
+export type NodeTrend = "building" | "fading" | "flip" | "flat";
+export type NodeHalo = "up" | "down" | null;
+
+export interface NodeWindowMeta {
+  available: boolean;
+  actual_elapsed_s: number | null;
+  baseline_t: string | null;
+}
+
+export interface EodAnchor {
+  active: boolean;
+  source: "eod_snapshot" | "chain_fallback" | "none" | null;
+  snapshot_date: string | null;
+  snapshot_time: string | null;
+  snapshot_spot: number | null;
+  live_spot: number;
+  spot_delta: number | null;
+  is_final_close: boolean;
+}
+
+export interface NodeDynamicsSummary {
+  king_strike: number | null;
+  king_gex: number | null;
+  g_plus_strike: number | null;
+  g_minus_strike: number | null;
+  atm_strike: number | null;
+  gatekeeper_strikes: number[];
+  total_strikes: number;
+}
+
+export interface NodeMover {
+  strike: number;
+  delta_gex: number | null;
+  delta_pct_abs: number | null;
+  strength_delta: number;
+  net_gex: number;
+  trend: NodeTrend;
+  primary_role: NodeRole | null;
+}
+
+export interface NodeDynamicsRow {
+  strike: number;
+  net_gex: number;
+  pct_of_king: number;
+  rank_abs: number;
+  roles: NodeRole[];
+  primary_role: NodeRole | null;
+  delta_gex: number | null;
+  delta_pct_abs: number | null;
+  trend: NodeTrend;
+  halo: NodeHalo;
+}
+
+export interface NodeDynamicsResponse {
+  ticker: string;
+  as_of: string;
+  session_mode: "rth" | "eth_es_implied" | "closed" | string;
+  live_spot: number;
+  window: NodeWindow;
+  windows_meta: Record<NodeWindow, NodeWindowMeta>;
+  velocity_available: boolean;
+  velocity_reason: string | null;
+  eod_anchor: EodAnchor;
+  summary: NodeDynamicsSummary;
+  movers: {
+    building: NodeMover[];
+    fading: NodeMover[];
+  };
+  rows: NodeDynamicsRow[];
+}

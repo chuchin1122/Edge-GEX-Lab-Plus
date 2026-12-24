@@ -105,6 +105,26 @@
   background: rgba(56, 189, 248, 0.24);
 }
 
+.sv-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sv-eod-chip {
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.14);
+  color: #fde68a;
+  font: 600 9.5px/1.3 "JetBrains Mono", ui-monospace, monospace;
+  white-space: nowrap;
+}
+
+.sv-nd-readout {
+  color: #e2e8f0;
+}
+
 .sv-tfs {
   display: inline-flex;
   align-items: center;
