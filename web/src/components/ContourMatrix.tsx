@@ -173,12 +173,18 @@ const PULSE_MAX_ABS_SHARE = 0.04;
 
 type PulseKind = "up" | "dn";
 
+export interface IndexEq {
+  index: "SPX" | "NDX";
+  ratio: number;
+}
+
 export default function ContourMatrix({
   ticker,
   positions,
   rangePct,
   selectedExpiries = [],
   fut,
+  indexEq = null,
   height,
   refreshKey,
   volDrift = null,
@@ -197,6 +203,7 @@ export default function ContourMatrix({
   rangePct: number;
   selectedExpiries?: string[];
   fut?: FutConv | null;
+  indexEq?: IndexEq | null;
   height: number;
   refreshKey: string | null;
   volDrift?: VolDrift | null;
@@ -1196,7 +1203,14 @@ export default function ContourMatrix({
           >
             <div>
               <b>{fut ? `${fut.root} ${futPx(toFut(hover.strike, fut))}` : fmtStrike(hover.strike)}</b>
-              {fut && <span className="cm-tip-spot"> ({ticker} {fmtStrike(hover.strike)})</span>} | {hover.expiry}
+              {fut ? (
+                <span className="cm-tip-spot"> ({ticker} {fmtStrike(hover.strike)})</span>
+              ) : indexEq && (ticker === "SPY" || ticker === "QQQ") ? (
+                <span className="cm-tip-spot">
+                  {" "}(~{indexEq.index} {Math.round(hover.strike * indexEq.ratio).toLocaleString("en-US")})
+                </span>
+              ) : null}{" "}
+              | {hover.expiry}
               {hover.isMaxAbs && <span className="cm-tip-tag"> max |cell|</span>}
               {!hover.isMaxAbs && hover.isMaxPos && <span className="cm-tip-tag"> max +</span>}
             </div>

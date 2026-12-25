@@ -17,7 +17,7 @@ import type {
 import { gex, strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, useMeasure } from "../lib/hooks";
-import ContourMatrix from "./ContourMatrix";
+import ContourMatrix, { type IndexEq } from "./ContourMatrix";
 import { groupBars } from "./HeatViews";
 import {
   formatDeltaGex,
@@ -82,6 +82,7 @@ export default function SplitView({
   rangePct,
   selectedExpiries,
   fut,
+  indexEq = null,
   height,
   refreshKey,
   volDrift,
@@ -93,6 +94,7 @@ export default function SplitView({
   rangePct: number;
   selectedExpiries: string[];
   fut?: FutConv | null;
+  indexEq?: IndexEq | null;
   height: number;
   refreshKey: string | null;
   volDrift?: VolDrift | null;
@@ -406,6 +408,7 @@ export default function SplitView({
           rangePct={rangePct}
           selectedExpiries={selectedExpiries}
           fut={fut}
+          indexEq={indexEq}
           height={height}
           refreshKey={refreshKey}
           volDrift={volDrift}

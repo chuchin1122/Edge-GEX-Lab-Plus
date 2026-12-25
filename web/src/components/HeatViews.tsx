@@ -8,7 +8,7 @@ const isoNy = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York", y
 const nyClock = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, useMeasure } from "../lib/hooks";
-import ContourMatrix from "./ContourMatrix";
+import ContourMatrix, { type IndexEq } from "./ContourMatrix";
 import "./HeatViews.css";
 
 type BoardMode = "classic" | "matrix";
@@ -872,7 +872,7 @@ export function PositionsSwitch({ positions, setPositions }: { positions: HeatPo
   );
 }
 
-export function HeatPanel({ ticker, view, positions, setPositions, expiries, rangePct, fitDay, fut, height, refreshKey, signedMode, volDrift }: {
+export function HeatPanel({ ticker, view, positions, setPositions, expiries, rangePct, fitDay, fut, indexEq = null, height, refreshKey, signedMode, volDrift }: {
   ticker: string;
   positions: HeatPositions;
   setPositions: (p: HeatPositions) => void;
@@ -882,6 +882,7 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
   /** Auto range: zoom the candle views to the day's prices. Off when the user picked a +-% range. */
   fitDay: boolean;
   fut?: FutConv | null;
+  indexEq?: IndexEq | null;
   height: number;
   refreshKey: string | null;
   signedMode: boolean;
@@ -961,6 +962,7 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
           rangePct={rangePct}
           selectedExpiries={expiries}
           fut={fut}
+          indexEq={indexEq}
           height={bodyH}
           refreshKey={refreshKey}
           volDrift={volDrift}

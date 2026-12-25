@@ -5,6 +5,7 @@ import GexProfile, { type ProfileLevels } from "../components/GexProfile";
 import ContourCard from "../components/ContourCard";
 import GuidancePanel from "../components/GuidancePanel";
 import SplitView from "../components/SplitView";
+import type { IndexEq } from "../components/ContourMatrix";
 import VolPanel from "../components/VolPanel";
 import { HeatPanel, POS_NOTE, PositionsSwitch, VIEW_OPTIONS, readView, storeView, usePositions, type MapView } from "../components/HeatViews";
 import { DarkTip, Drawer, ErrorState, Icon, Lead, Panel, Seg, Skeleton, usePresent, useTopMeta } from "../components/ui";
@@ -249,10 +250,26 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   // ETF ratio) and every shown level is round_to_tick(level * ratio + basis). Fetched again with each map refresh.
   const futOk = FUTURES_TICKERS.has(ticker);
   const futOn = priceView === "futures" && futOk;
+  const isIdxEtf = ticker === "SPY" || ticker === "QQQ";
   const ov = overrides[FUT_INDEX[ticker] ?? ticker] ?? null;
-  const futQ = useAsync<FuturesView>(() => api.futures(ticker, { overrideBasis: ov?.basis }), [ticker, map.data, ov?.basis], futOn && m !== null);
-  const futData = futOn && futQ.data && futQ.data.ticker === ticker ? futQ.data : null;
+  const futQ = useAsync<FuturesView>(
+    () => api.futures(ticker, { overrideBasis: ov?.basis }),
+    [ticker, map.data, ov?.basis],
+    (futOn || isIdxEtf) && m !== null,
+  );
+  const futMatch = futQ.data && futQ.data.ticker === ticker ? futQ.data : null;
+  const futData = futOn ? futMatch : null;
   const conv = futOn ? convOf(futData) : null;
+  const rawIdxRatio = futMatch?.ratio?.value ?? futMatch?.convert?.ratio ?? null;
+  const indexEq: IndexEq | null =
+    priceView === "index" &&
+    isIdxEtf &&
+    futMatch &&
+    rawIdxRatio !== null &&
+    Number.isFinite(rawIdxRatio) &&
+    rawIdxRatio > 0
+      ? { index: ticker === "QQQ" ? "NDX" : "SPX", ratio: rawIdxRatio }
+      : null;
   const exact = m ? { spot: spotOf(m), flips: m.levels.zero_gamma } : null;   // guidance reads at the live spot too
   const setOverride = (o: StoredOverride | null) =>
     setOverrides((cur) => {
@@ -505,6 +522,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         rangePct={rangePct}
         selectedExpiries={selKey.split(",").filter(Boolean)}
         fut={conv}
+        indexEq={indexEq}
         height={chartH}
         refreshKey={m?.as_of ?? null}
         volDrift={m?.vol_drift ?? null}
@@ -569,7 +587,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         />
       }
     >
-      <HeatPanel ticker={ticker} view={view} positions={positions} setPositions={setPositions} expiries={selKey.split(",").filter(Boolean)} rangePct={candleView && range === null ? Math.max(5, autoRange) : rangePct} fitDay={range === null} fut={conv} height={chartH} refreshKey={m?.as_of ?? null} signedMode={signedMode} volDrift={m?.vol_drift ?? null} />
+      <HeatPanel ticker={ticker} view={view} positions={positions} setPositions={setPositions} expiries={selKey.split(",").filter(Boolean)} rangePct={candleView && range === null ? Math.max(5, autoRange) : rangePct} fitDay={range === null} fut={conv} indexEq={indexEq} height={chartH} refreshKey={m?.as_of ?? null} signedMode={signedMode} volDrift={m?.vol_drift ?? null} />
     </Panel>
   ) : (
     <Panel
