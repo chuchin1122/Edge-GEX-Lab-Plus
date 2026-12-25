@@ -18,7 +18,7 @@ import { gex, strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
 import { useAsync, useMeasure } from "../lib/hooks";
 import ContourMatrix, { type IndexEq } from "./ContourMatrix";
-import { groupBars } from "./HeatViews";
+import { CANDLE_DOWN, CANDLE_UP, groupBars } from "./HeatViews";
 import {
   formatDeltaGex,
   formatRoleSymbol,
@@ -569,7 +569,7 @@ export default function SplitView({
                 const yH = yAt(b.h);
                 const yL = yAt(b.l);
                 const up = b.c >= b.o;
-                const col = up ? "#22c55e" : "#ef4444";
+                const col = up ? CANDLE_UP : CANDLE_DOWN;
                 return (
                   <g
                     key={b.t}

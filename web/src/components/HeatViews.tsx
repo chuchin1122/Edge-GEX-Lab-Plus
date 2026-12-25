@@ -142,8 +142,10 @@ function strikeLabels(ctx: CanvasRenderingContext2D, strikes: number[], y: (p: n
   });
 }
 
-const UP = "#ffffff";
-const DOWN = "#ff4d4d";
+export const CANDLE_UP = "#ffffff";
+export const CANDLE_DOWN = "#ff4d4d";
+const UP = CANDLE_UP;
+const DOWN = CANDLE_DOWN;
 
 /** Room at the right of the Session chart for each strike's GEX. */
 const GEX_W = 66;
