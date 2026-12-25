@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDrift, VolSurfaceView } from "../api/types";
+import type { Dex, Expiration, FuturesView, GexMap, Magnitude, NodeDynamicsResponse, SearchHit, VolDrift, VolSurfaceView } from "../api/types";
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
 import ContourCard from "../components/ContourCard";
 import GuidancePanel from "../components/GuidancePanel";
@@ -13,6 +13,7 @@ import { GEX_UNITS, dayFull, dayShort, distText, gex, int, nyDay, nyTime, nyToda
 import { CURRENT_GATE, gateMin } from "../lib/gate";
 import FuturesPanel from "../components/FuturesPanel";
 import VoiceAlerts from "../components/VoiceAlerts";
+import AlertGuard from "../components/AlertGuard";
 import { FUTURES_TICKERS, convOf, futPx, toFut, type FutConv, type StoredOverride } from "../lib/futures";
 import { useAsync, useNow } from "../lib/hooks";
 import { liveOf, spotOf } from "../lib/live";
@@ -196,6 +197,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
     writePriceView(v);
   };
   const [overrides, setOverrides] = useState<Record<string, StoredOverride>>({});
+  const [nodeDynamics, setNodeDynamics] = useState<NodeDynamicsResponse | null>(null);
 
   const tickers = useAsync(() => api.tickers(), []);
   const pinned = tickers.data?.pinned ?? ["SPY", "QQQ", "SPX", "NDX"];
@@ -507,6 +509,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         refreshKey={m?.as_of ?? null}
         volDrift={m?.vol_drift ?? null}
         volSurface={volSurface}
+        onNodeDynamics={setNodeDynamics}
       />
     </Panel>
   ) : view === "centers" ? (
@@ -747,6 +750,14 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         />
         <TosCopy ticker={ticker} target={futOn ? "futures" : "index"} />
         <VoiceAlerts map={m} ticker={ticker} resetKey={`${ticker}|${selKey}|${signedMode}`} fut={conv} />
+        <AlertGuard
+          map={m}
+          volSurface={volSurface}
+          nodeDynamics={view === "split" ? nodeDynamics : null}
+          ticker={ticker}
+          resetKey={`${ticker}|${selKey}|${signedMode}`}
+          fut={conv}
+        />
         <div className="refresh">
           <Countdown remaining={remaining} paused={paused} frac={fetchedAt ? Math.min(1, elapsed / refreshS) : 0} loading={map.loading} />
           <button type="button" className="icon-btn" onClick={() => setPaused((p) => !p)} aria-label={paused ? "Resume auto refresh" : "Pause auto refresh"} title={paused ? "Resume" : "Pause"}>

@@ -86,6 +86,7 @@ export default function SplitView({
   refreshKey,
   volDrift,
   volSurface,
+  onNodeDynamics,
 }: {
   ticker: string;
   positions: HeatPositions;
@@ -96,6 +97,7 @@ export default function SplitView({
   refreshKey: string | null;
   volDrift?: VolDrift | null;
   volSurface?: VolSurfaceView | null;
+  onNodeDynamics?: (nd: NodeDynamicsResponse | null) => void;
 }) {
   const [tf, setTf] = useState<number>(5);
   const [nodeWindow, setNodeWindow] = useState<NodeWindow>("5m");
@@ -165,6 +167,10 @@ export default function SplitView({
   const ct = contourQ.data && contourQ.data.ticker === ticker ? contourQ.data : null;
   const mx = matrixQ.data && matrixQ.data.ticker === ticker ? matrixQ.data : null;
   const nd = nodeDynQ.data && nodeDynQ.data.ticker === ticker ? nodeDynQ.data : null;
+
+  useEffect(() => {
+    onNodeDynamics?.(nd);
+  }, [nd, onNodeDynamics]);
 
   const ndByStrike = useMemo(() => {
     const map = new Map<number, NodeDynamicsRow>();
