@@ -79,6 +79,7 @@ function sameStrike(a: number | null | undefined, b: number | null | undefined):
 export default function SplitView({
   ticker,
   positions,
+  onPositions,
   rangePct,
   selectedExpiries,
   fut,
@@ -91,6 +92,7 @@ export default function SplitView({
 }: {
   ticker: string;
   positions: HeatPositions;
+  onPositions?: (p: HeatPositions) => void;
   rangePct: number;
   selectedExpiries: string[];
   fut?: FutConv | null;
@@ -405,6 +407,7 @@ export default function SplitView({
         <ContourMatrix
           ticker={ticker}
           positions={positions}
+          onPositions={onPositions}
           rangePct={rangePct}
           selectedExpiries={selectedExpiries}
           fut={fut}

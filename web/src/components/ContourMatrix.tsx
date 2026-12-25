@@ -194,6 +194,7 @@ export interface IndexEq {
 export default function ContourMatrix({
   ticker,
   positions,
+  onPositions,
   rangePct,
   selectedExpiries = [],
   fut,
@@ -216,6 +217,7 @@ export default function ContourMatrix({
 }: {
   ticker: string;
   positions: HeatPositions;
+  onPositions?: (p: HeatPositions) => void;
   rangePct: number;
   selectedExpiries?: string[];
   fut?: FutConv | null;
@@ -701,6 +703,27 @@ export default function ContourMatrix({
     <div className={wrapCls}>
       <div className="cm-status">
         <div className="cm-status-left">
+          {onPositions && (
+            <div className="seg" role="group" aria-label="Position basis">
+              <button
+                type="button"
+                aria-pressed={positions === "oi"}
+                onClick={() => onPositions("oi")}
+                title="Open interest only"
+              >
+                OI
+              </button>
+              <button
+                type="button"
+                aria-pressed={positions === "oi_vol"}
+                onClick={() => onPositions("oi_vol")}
+                title="Open interest + today's volume"
+              >
+                +Vol
+              </button>
+            </div>
+          )}
+
           <div className="seg" role="group" aria-label="Matrix metric">
             <button type="button" aria-pressed={metric === "gex"} onClick={() => setMetric("gex")}>
               GEX

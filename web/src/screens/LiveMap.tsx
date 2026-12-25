@@ -522,6 +522,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
       <SplitView
         ticker={ticker}
         positions={positions}
+        onPositions={setPositions}
         rangePct={rangePct}
         selectedExpiries={selKey.split(",").filter(Boolean)}
         fut={conv}
