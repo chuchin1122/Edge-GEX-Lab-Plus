@@ -76,16 +76,29 @@ function readMetric(): MetricMode {
   return "gex";
 }
 
-const BASELINE_OPTIONS: readonly ContourBaseline[] = ["5m", "15m", "30m", "60m", "first"];
-const BASELINE_KEY = "gexlab.contourBaseline";
-function readBaseline(): ContourBaseline {
+type EvoOverride = "auto" | "30m" | "first";
+const EVO_OVERRIDE_KEY = "gexlab.contourEvoOverride";
+function readEvoOverride(): EvoOverride {
   try {
-    const v = window.localStorage.getItem(BASELINE_KEY);
-    if (v && (BASELINE_OPTIONS as readonly string[]).includes(v)) return v as ContourBaseline;
+    const v = window.localStorage.getItem(EVO_OVERRIDE_KEY);
+    if (v === "30m" || v === "first") return v;
   } catch {
     /* ignore */
   }
-  return "15m";
+  return "auto";
+}
+
+function autoBaselineForWindow(w: NodeWindow): ContourBaseline {
+  switch (w) {
+    case "1m":
+      return "5m";
+    case "5m":
+      return "5m";
+    case "15m":
+      return "15m";
+    case "1h":
+      return "60m";
+  }
 }
 
 const SCALE_KEY = "gexlab.contourScale";
@@ -191,6 +204,9 @@ export default function ContourMatrix({
   highlightedStrike = null,
   onStrikeHover,
   onStrikeClick,
+  matrixData,
+  matrixLoading,
+  matrixError,
   nodeDynamics,
   nodeDynamicsLoading,
   nodeWindow,
@@ -210,6 +226,9 @@ export default function ContourMatrix({
   highlightedStrike?: number | null;
   onStrikeHover?: (strike: number | null) => void;
   onStrikeClick?: (strike: number) => void;
+  matrixData?: ContourMatrixData | null;
+  matrixLoading?: boolean;
+  matrixError?: Error | null;
   nodeDynamics?: NodeDynamicsResponse | null;
   nodeDynamicsLoading?: boolean;
   nodeWindow?: NodeWindow;
@@ -219,14 +238,17 @@ export default function ContourMatrix({
 }) {
   const [metric, setMetricState] = useState<MetricMode>(readMetric);
   const [scale, setScaleState] = useState<ScaleMode>(() => (readMetric() === "vex" ? "diverging" : readScale()));
-  const [baseline, setBaselineState] = useState<ContourBaseline>(readBaseline);
+  const [evoOverride, setEvoOverrideState] = useState<EvoOverride>(readEvoOverride);
   const [localNodeWindow, setLocalNodeWindow] = useState<NodeWindow>("5m");
   const [localNodeFilter, setLocalNodeFilter] = useState<NodeFilterMode>("all");
   const [helpOpen, setHelpOpen] = useState(false);
   const previewEod = useMemo(() => readPreviewEodFromUrl(), []);
+  const isMatrixControlled = matrixData !== undefined;
   const isNdControlled = nodeDynamics !== undefined;
   const activeNodeWindow: NodeWindow = nodeWindow ?? localNodeWindow;
   const activeNodeFilter: NodeFilterMode = nodeFilter ?? localNodeFilter;
+  const baseline: ContourBaseline =
+    evoOverride === "auto" ? autoBaselineForWindow(activeNodeWindow) : evoOverride;
   const setActiveNodeWindow = (w: NodeWindow) => {
     if (onNodeWindowChange) onNodeWindowChange(w);
     else setLocalNodeWindow(w);
@@ -264,10 +286,10 @@ export default function ContourMatrix({
       }
     }
   };
-  const setBaseline = (b: ContourBaseline) => {
-    setBaselineState(b);
+  const setEvoOverride = (o: EvoOverride) => {
+    setEvoOverrideState(o);
     try {
-      window.localStorage.setItem(BASELINE_KEY, b);
+      window.localStorage.setItem(EVO_OVERRIDE_KEY, o);
     } catch {
       /* ignore */
     }
@@ -276,15 +298,18 @@ export default function ContourMatrix({
   const res = useAsync<ContourMatrixData>(
     () => api.contourMatrix(ticker, positions, rangePct),
     [ticker, positions, rangePct, refreshKey],
-    true,
+    !isMatrixControlled,
   );
+  const rawMatrix = isMatrixControlled ? matrixData : res.data;
   const d =
-    res.data &&
-    res.data.ticker === ticker &&
-    res.data.positions === positions &&
-    res.data.range_pct === rangePct
-      ? res.data
+    rawMatrix &&
+    rawMatrix.ticker === ticker &&
+    rawMatrix.positions === positions &&
+    rawMatrix.range_pct === rangePct
+      ? rawMatrix
       : null;
+  const matrixIsLoading = isMatrixControlled ? Boolean(matrixLoading) : res.loading;
+  const matrixErr = isMatrixControlled ? (matrixError ?? null) : res.error;
 
   const [hover, setHover] = useState<HoverState | null>(null);
   const boxRef = useRef<HTMLDivElement>(null);
@@ -504,11 +529,11 @@ export default function ContourMatrix({
     centeredRef.current = key;
   }, [d, strikes.length]);
 
-  if (res.loading && !d) {
+  if (matrixIsLoading && !d) {
     return <div className="cm-empty" style={{ height }}>Loading matrix...</div>;
   }
-  if (res.error && !d) {
-    return <div className="cm-empty cm-warn" style={{ height }}>Matrix unavailable: {res.error.message}</div>;
+  if (matrixErr && !d) {
+    return <div className="cm-empty cm-warn" style={{ height }}>Matrix unavailable: {matrixErr.message}</div>;
   }
   if (!d) {
     return <div className="cm-empty" style={{ height }} />;
@@ -628,7 +653,7 @@ export default function ContourMatrix({
   const visibleCellCount = strikes.length * expirations.length;
   const cellInterpOn = metric !== "align" && motionEnabled && visibleCellCount <= CELL_INTERP_OFF_THRESHOLD;
   const cellInterpCompact = cellInterpOn && visibleCellCount > CELL_INTERP_COMPACT_THRESHOLD;
-  const isRefreshing = Boolean(res.loading || ndLoading || (metric === "gex" && zeroDteExpiry && evoRes.loading));
+  const isRefreshing = Boolean(matrixIsLoading || ndLoading || (metric === "gex" && zeroDteExpiry && !isEthImplied && evoRes.loading));
   const wrapCls = `cm-wrap${cellInterpOn ? " cm-motion" : ""}${cellInterpCompact ? " cm-motion-compact" : ""}`;
   const metricLabel = metric === "vex" ? "net_vex" : "net_gex";
   const scaleHelpText =
@@ -699,24 +724,19 @@ export default function ContourMatrix({
             </div>
           )}
 
-          {metric === "gex" && (
-            <div className="seg" role="group" aria-label="Evolution baseline">
-              {BASELINE_OPTIONS.map((b) => (
-                <button key={b} type="button" aria-pressed={baseline === b} onClick={() => setBaseline(b)}>
-                  {b === "first" ? "Open" : b}
-                </button>
-              ))}
-            </div>
-          )}
-
           <div className="seg cm-nd-win-seg" role="group" aria-label="Node velocity window">
             <span className="cm-seg-prefix">Δ</span>
             {NODE_WINDOWS.map((w) => {
               const wm = nd?.windows_meta?.[w];
               const avail = wm ? wm.available : true;
+              const mappedEvo = autoBaselineForWindow(w);
               const tip = wm
                 ? wm.available
-                  ? `Δ${w} velocity (actual ${Math.round(wm.actual_elapsed_s ?? 0)}s)`
+                  ? `Δ${w} velocity (actual ${Math.round(wm.actual_elapsed_s ?? 0)}s)${
+                      metric === "gex" && zeroDteExpiry && !isEthImplied && evoOverride === "auto"
+                        ? `; 0DTE auto baseline ${mappedEvo}`
+                        : ""
+                    }`
                   : `Δ${w} unavailable: ${velocityReasonLabel(nd?.velocity_reason, w)}`
                 : `Δ${w} velocity`;
               return (
@@ -733,6 +753,36 @@ export default function ContourMatrix({
               );
             })}
           </div>
+
+          {metric === "gex" && zeroDteExpiry && !isEthImplied && (
+            <div className="seg cm-evo-override-seg" role="group" aria-label="0DTE baseline override">
+              <span className="cm-seg-prefix">0DTE</span>
+              <button
+                type="button"
+                aria-pressed={evoOverride === "auto"}
+                onClick={() => setEvoOverride("auto")}
+                title={`Auto-follow main delta window (currently ${autoBaselineForWindow(activeNodeWindow)})`}
+              >
+                Auto
+              </button>
+              <button
+                type="button"
+                aria-pressed={evoOverride === "30m"}
+                onClick={() => setEvoOverride("30m")}
+                title="Override 0DTE baseline to 30m"
+              >
+                30m
+              </button>
+              <button
+                type="button"
+                aria-pressed={evoOverride === "first"}
+                onClick={() => setEvoOverride("first")}
+                title="Override 0DTE baseline to session Open"
+              >
+                Open
+              </button>
+            </div>
+          )}
 
           <span
             className={`cm-sync-dot${isRefreshing ? " is-syncing" : ""}`}

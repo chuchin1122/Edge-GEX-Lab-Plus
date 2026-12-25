@@ -27,6 +27,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
 
   useEffect(() => {
     if (!enabled) {
+      seq.current += 1;
       setLoading(false);
       setError(null);
       return;
@@ -49,6 +50,9 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
       .finally(() => {
         if (id === seq.current) setLoading(false);
       });
+    return () => {
+      seq.current += 1;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce, enabled]);
 

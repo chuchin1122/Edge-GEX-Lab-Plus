@@ -18,9 +18,7 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import re
-import tempfile
 import threading
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
@@ -32,7 +30,7 @@ from fastapi import APIRouter, HTTPException, Query
 
 from gexlab import config, heatmap, replay_archive
 from gexlab.engine.calendar import NY, SECONDS_PER_YEAR, iso_z, ny_today, utc_now
-from gexlab.sources.base import SourceError
+from gexlab.sources.base import SourceError, atomic_write_bytes
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -60,6 +58,17 @@ CENTERS_FILENAME = "centers.json"
 
 _MEM_LOCK = threading.Lock()
 _MEM: "OrderedDict[tuple[str, str], dict[str, dict[str, Any]]]" = OrderedDict()
+_FILE_LOCKS_GUARD = threading.Lock()
+_FILE_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+
+
+def _bucket_lock(key: tuple[str, str]) -> threading.Lock:
+    with _FILE_LOCKS_GUARD:
+        lk = _FILE_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _FILE_LOCKS[key] = lk
+        return lk
 
 
 def _safe_ticker(ticker: str) -> str:
@@ -94,19 +103,8 @@ def _centers_path(base_dir: Path, ticker: str, day: date) -> Path:
 
 
 def _atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
     data = json.dumps(payload, separators=(",", ":"), sort_keys=False).encode("utf-8")
-    fd, tmp_name = tempfile.mkstemp(prefix=".centers_", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    atomic_write_bytes(path, data)
 
 
 def reset_cache() -> None:
@@ -423,31 +421,32 @@ def _upsert_mem_and_persist(
     root = replay_archive.REPLAY_DIR if base_dir is None else base_dir
     path = _centers_path(root, sym, day)
 
-    with _MEM_LOCK:
-        bucket = _MEM.get(key)
-        if bucket is None:
-            loaded = _load_file(path)
-            bucket = {p["t"]: p for p in loaded}
-            _MEM[key] = bucket
-        bucket[point["t"]] = point
-        _MEM.move_to_end(key)
-        if len(bucket) > MAX_POINTS:
-            for stale_k in sorted(bucket)[: len(bucket) - MAX_POINTS]:
-                del bucket[stale_k]
-        while len(_MEM) > _MAX_MEM_BUCKETS:
-            _MEM.popitem(last=False)
-        ordered = [bucket[k] for k in sorted(bucket)]
+    with _bucket_lock(key):
+        with _MEM_LOCK:
+            bucket = _MEM.get(key)
+            if bucket is None:
+                loaded = _load_file(path)
+                bucket = {p["t"]: p for p in loaded}
+                _MEM[key] = bucket
+            bucket[point["t"]] = point
+            _MEM.move_to_end(key)
+            if len(bucket) > MAX_POINTS:
+                for stale_k in sorted(bucket)[: len(bucket) - MAX_POINTS]:
+                    del bucket[stale_k]
+            while len(_MEM) > _MAX_MEM_BUCKETS:
+                _MEM.popitem(last=False)
+            ordered = [bucket[k] for k in sorted(bucket)]
 
-    if persist:
-        payload = {
-            "version": _SCHEMA_V,
-            "ticker": sym,
-            "day": day_iso,
-            "range_pct": DEFAULT_RANGE_PCT,
-            "mode": DEFAULT_MODE,
-            "points": ordered,
-        }
-        _atomic_write_json(path, payload)
+        if persist:
+            payload = {
+                "version": _SCHEMA_V,
+                "ticker": sym,
+                "day": day_iso,
+                "range_pct": DEFAULT_RANGE_PCT,
+                "mode": DEFAULT_MODE,
+                "points": ordered,
+            }
+            _atomic_write_json(path, payload)
     return ordered
 
 
@@ -584,25 +583,39 @@ def _backfill_from_heatmap(
         key = (sym, day_iso)
         root = replay_archive.REPLAY_DIR if base_dir is None else base_dir
         path = _centers_path(root, sym, day)
-        with _MEM_LOCK:
-            _MEM[key] = {p["t"]: p for p in ordered}
-            _MEM.move_to_end(key)
-            while len(_MEM) > _MAX_MEM_BUCKETS:
-                _MEM.popitem(last=False)
-        try:
-            _atomic_write_json(
-                path,
-                {
-                    "version": _SCHEMA_V,
-                    "ticker": sym,
-                    "day": day_iso,
-                    "range_pct": DEFAULT_RANGE_PCT,
-                    "mode": DEFAULT_MODE,
-                    "points": ordered,
-                },
-            )
-        except Exception as exc:  # noqa: BLE001
-            log.warning("centers backfill persist failed for %s %s: %s", sym, day, exc)
+        with _bucket_lock(key):
+            with _MEM_LOCK:
+                existing = _MEM.get(key)
+                if existing is None:
+                    loaded = _load_file(path)
+                    merged = {p["t"]: p for p in loaded}
+                else:
+                    merged = dict(existing)
+                # Merge without overwriting newer live points already recorded in memory.
+                for pt in ordered:
+                    merged.setdefault(pt["t"], pt)
+                if len(merged) > MAX_POINTS:
+                    for stale_k in sorted(merged)[: len(merged) - MAX_POINTS]:
+                        del merged[stale_k]
+                _MEM[key] = merged
+                _MEM.move_to_end(key)
+                while len(_MEM) > _MAX_MEM_BUCKETS:
+                    _MEM.popitem(last=False)
+                ordered = [merged[k] for k in sorted(merged)]
+            try:
+                _atomic_write_json(
+                    path,
+                    {
+                        "version": _SCHEMA_V,
+                        "ticker": sym,
+                        "day": day_iso,
+                        "range_pct": DEFAULT_RANGE_PCT,
+                        "mode": DEFAULT_MODE,
+                        "points": ordered,
+                    },
+                )
+            except Exception as exc:  # noqa: BLE001
+                log.warning("centers backfill persist failed for %s %s: %s", sym, day, exc)
     return ordered
 
 

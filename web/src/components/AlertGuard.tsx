@@ -183,7 +183,7 @@ export default function AlertGuard({
       t: Date.now(),
       day: nyToday(),
       ticker,
-      resetKey: `${resetKey}|${live ? "live" : "map"}`,
+      resetKey,
       spot,
       hasLiveSpot: Boolean(live),
       map: matchedMap,
@@ -391,8 +391,9 @@ export default function AlertGuard({
           ) : (
             <ul className="ag-log" aria-label="Alert guard history">
               {history.map((ev) => {
-                const evFmt = formatGuardEvent(ev, fut ? fut.root : ev.ticker, (v) =>
-                  fut ? futPx(toFut(v, fut)) : px(v, ev.ticker),
+                const evFut = fut && ev.ticker === ticker ? fut : null;
+                const evFmt = formatGuardEvent(ev, evFut ? evFut.root : ev.ticker, (v) =>
+                  evFut ? futPx(toFut(v, evFut)) : px(v, ev.ticker),
                 );
                 return (
                   <li key={ev.id} className={`ag-log-item sev-${ev.severity}`}>
@@ -416,8 +417,9 @@ export default function AlertGuard({
         <div className="ag-toasts" role="status" aria-live="polite" aria-label="Alert guard notifications">
           {toasts.map((item) => {
             const ev = item.event;
-            const evFmt = formatGuardEvent(ev, fut ? fut.root : ev.ticker, (v) =>
-              fut ? futPx(toFut(v, fut)) : px(v, ev.ticker),
+            const evFut = fut && ev.ticker === ticker ? fut : null;
+            const evFmt = formatGuardEvent(ev, evFut ? evFut.root : ev.ticker, (v) =>
+              evFut ? futPx(toFut(v, evFut)) : px(v, ev.ticker),
             );
             return (
               <div

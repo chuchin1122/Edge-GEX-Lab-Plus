@@ -182,11 +182,16 @@ def test_archive_column_swallows_errors_and_warns(tmp_path: Path, monkeypatch, c
 
     col = _make_col()
     day = date(2026, 12, 23)
-    with patch.object(replay_archive, "_atomic_write_bytes", side_effect=OSError("disk full")):
+    recorded: list[tuple[str, date]] = []
+    with (
+        patch.object(replay_archive, "atomic_write_bytes", side_effect=OSError("disk full")),
+        patch("gexlab.exposure_center.record_column", side_effect=lambda s, d, c, base_dir=None: recorded.append((s, d)) or True),
+    ):
         with caplog.at_level("WARNING", logger="gexlab.replay_archive"):
             ok = replay_archive.archive_column("SPX", day, col, base_dir=tmp_path)
     assert ok is False
     assert "disk full" in caplog.text
+    assert recorded == [("SPX", day)]
 
 
 def test_prune_keeps_only_newest_max_days(tmp_path: Path) -> None:

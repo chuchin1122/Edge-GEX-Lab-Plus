@@ -415,6 +415,9 @@ export default function SplitView({
           highlightedStrike={activeStrike}
           onStrikeHover={setHoverStrike}
           onStrikeClick={togglePin}
+          matrixData={mx}
+          matrixLoading={matrixQ.loading}
+          matrixError={matrixQ.error}
           nodeDynamics={nd}
           nodeDynamicsLoading={nodeDynQ.loading}
           nodeWindow={nodeWindow}

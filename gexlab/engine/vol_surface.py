@@ -18,6 +18,7 @@ from gexlab import config, vol_archive
 from gexlab.engine import bsm, prob_cone, voldrift
 from gexlab.engine.calendar import NY, TradingCalendar, settlement_dt
 from gexlab.models import Chain
+from gexlab.sources.base import atomic_write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -161,8 +162,7 @@ def _read_rv_disk() -> dict:
 
 def _write_rv_disk(data: dict) -> None:
     try:
-        _RV_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
-        _RV_CACHE_FILE.write_text(json.dumps(data), encoding="utf-8")
+        atomic_write_bytes(_RV_CACHE_FILE, json.dumps(data).encode("utf-8"))
     except Exception:  # noqa: BLE001
         pass
 
@@ -267,19 +267,17 @@ def get_rv20(
                 "prev_close": mem.get("prev_close"),
                 "prev_close_date": mem.get("prev_close_date"),
             }
-
-    if fetch_closes is None:
-        disk = _read_rv_disk()
-        entry = disk.get(f"{sym}:{day_key}")
-        if isinstance(entry, dict) and (now_s - entry.get("_ts", 0.0)) < _RV_TTL_S:
-            with _RV_LOCK:
+        if fetch_closes is None:
+            disk = _read_rv_disk()
+            entry = disk.get(f"{sym}:{day_key}")
+            if isinstance(entry, dict) and (now_s - entry.get("_ts", 0.0)) < _RV_TTL_S:
                 _RV_MEM[cache_key] = entry
-            # Backward compatible with older cache entries lacking prev_close.
-            return {
-                **{k: v for k, v in entry.items() if k != "_ts"},
-                "prev_close": entry.get("prev_close"),
-                "prev_close_date": entry.get("prev_close_date"),
-            }
+                # Backward compatible with older cache entries lacking prev_close.
+                return {
+                    **{k: v for k, v in entry.items() if k != "_ts"},
+                    "prev_close": entry.get("prev_close"),
+                    "prev_close_date": entry.get("prev_close_date"),
+                }
 
     loader = fetch_closes or _fetch_daily_closes_default
     try:
@@ -301,10 +299,10 @@ def get_rv20(
         stored = {**result, "_ts": now_s}
         with _RV_LOCK:
             _RV_MEM[cache_key] = stored
-        if fetch_closes is None:
-            disk = _read_rv_disk()
-            disk[f"{sym}:{day_key}"] = stored
-            _write_rv_disk(disk)
+            if fetch_closes is None:
+                disk = _read_rv_disk()
+                disk[f"{sym}:{day_key}"] = stored
+                _write_rv_disk(disk)
     return result
 
 
@@ -352,8 +350,10 @@ def analyze_vol_surface(
     atm_iv_pct = ref_pt["atm_iv_pct"] if ref_pt else None
     rv20_pct = rv20_info.get("rv20_pct") if rv20_info else None
     vrp_pts = round(atm_iv_pct - rv20_pct, 2) if (atm_iv_pct is not None and rv20_pct is not None) else None
+    is_eth = getattr(chain, "session_mode", None) == "eth_es_implied"
+    is_rth = bool(cal.market_open(chain.valuation)) if cal is not None else True
 
-    if archive and atm_iv_pct is not None and (db_path is not None or not config.is_demo()):
+    if archive and (not is_eth) and is_rth and atm_iv_pct is not None and (db_path is not None or not config.is_demo()):
         vol_archive.record_daily(
             chain.ticker,
             sess_day,
@@ -368,7 +368,6 @@ def analyze_vol_surface(
     iv_rank = vol_archive.iv_rank_stats(chain.ticker, atm_iv_pct, db_path=db_path)
 
     spot = float(chain.spot.price)
-    is_eth = getattr(chain, "session_mode", None) == "eth_es_implied"
     cone = prob_cone.build_prob_cone(chain, cal, term=term, skew=skew)
     horizon_moves = prob_cone.compute_horizon_moves(spot, term, chain.valuation, cal)
     skew_tilt = prob_cone.compute_skew_tilt(skew, term, skew_ref=skew_ref, ref_pt=ref_pt)

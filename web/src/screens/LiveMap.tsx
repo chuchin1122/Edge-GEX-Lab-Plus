@@ -222,8 +222,11 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const map = useAsync<GexMap>(() => api.map(ticker, selKey.split(",").filter(Boolean), signedMode), [ticker, selKey, signedMode], selected !== null && selected.length > 0);
 
   useEffect(() => {
-    if (map.data) setFetchedAt(Date.now());
-  }, [map.data]);
+    setFetchedAt(null);
+  }, [ticker]);
+  useEffect(() => {
+    if (map.data && map.data.ticker === ticker) setFetchedAt(Date.now());
+  }, [map.data, ticker]);
   useEffect(() => {
     if (map.error) setFetchedAt(Date.now());
   }, [map.error]);

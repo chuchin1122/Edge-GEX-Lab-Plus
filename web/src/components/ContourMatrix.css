@@ -400,12 +400,18 @@
   vertical-align: middle;
 }
 
-.cm-nd-win-seg .cm-seg-prefix {
+.cm-nd-win-seg .cm-seg-prefix,
+.cm-evo-override-seg .cm-seg-prefix {
   display: inline-flex;
   align-items: center;
   padding: 0 3px 0 5px;
   color: var(--muted, #9aa4b8);
   font: 700 10px/1 "JetBrains Mono", ui-monospace, monospace;
+}
+
+.cm-evo-override-seg button {
+  padding-left: 6px;
+  padding-right: 6px;
 }
 
 .cm-nd-win-seg button.is-unavail {

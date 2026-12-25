@@ -227,9 +227,75 @@ def test_dedup_ascending_atomic_persist_and_archive_hook(tmp_path):
 
     # Confirm no leftover temp files
     assert list(centers_path.parent.glob(".centers_*.tmp")) == []
+    assert list(centers_path.parent.glob("*.part")) == []
     raw = json.loads(centers_path.read_text(encoding="utf-8"))
     assert raw["version"] == 1
     assert raw["range_pct"] == pytest.approx(0.05)
+
+
+def test_concurrent_record_and_backfill_merge_without_clobber(monkeypatch, tmp_path):
+    import threading
+    import time
+
+    monkeypatch.setenv("GEXLAB_DEMO", "0")
+    day = date(2026, 12, 24)
+    base = tmp_path / "replay"
+
+    # 1) Simulate concurrent record_column writes with staggered atomic write delay.
+    real_atomic = exposure_center.atomic_write_bytes
+
+    def _staggered_write(dest, data):
+        if b'"spot":500.0' in data:
+            time.sleep(0.05)
+        return real_atomic(dest, data)
+
+    monkeypatch.setattr(exposure_center, "atomic_write_bytes", _staggered_write)
+
+    errors: list[Exception] = []
+
+    def _worker(minute_offset: int, spot_val: float):
+        try:
+            t_u = _et_dt(day, 9, 30) + timedelta(minutes=minute_offset)
+            bk = _make_book([495.0, 500.0, 505.0, 510.0], at_s=t_u.timestamp())
+            assert exposure_center.record_column("SPY", day, _make_col(t_u, spot_val, bk), base_dir=base) is True
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+
+    threads = [threading.Thread(target=_worker, args=(i, 500.0 + i)) for i in range(6)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join()
+
+    assert errors == []
+    monkeypatch.setattr(exposure_center, "atomic_write_bytes", real_atomic)
+
+    centers_path = base / day.isoformat() / "t_SPY" / "centers.json"
+    disk_pts = json.loads(centers_path.read_text(encoding="utf-8"))["points"]
+    assert len(disk_pts) == 6
+    assert [p["spot"] for p in disk_pts] == [500.0 + i for i in range(6)]
+    assert list(centers_path.parent.glob("*.part")) == []
+
+    # 2) Backfill must merge into _MEM[key] without replacing newer live points.
+    t_same = _et_dt(day, 9, 31)
+    t_missing = _et_dt(day, 9, 40)
+    bk_same = _make_book([495.0, 500.0, 505.0, 510.0], at_s=t_same.timestamp())
+    bk_missing = _make_book([495.0, 500.0, 505.0, 510.0], at_s=t_missing.timestamp())
+
+    monkeypatch.setattr(
+        heatmap,
+        "live_columns",
+        lambda _t, _d: [
+            _make_col(t_same, 444.0, bk_same, kind="live"),  # older value for minute already in _MEM
+            _make_col(t_missing, 510.5, bk_missing, kind="live"),
+        ],
+    )
+    merged = exposure_center._backfill_from_heatmap("SPY", day, existing_points=[], base_dir=base)
+    by_t = {p["t"]: p for p in merged}
+    assert len(by_t) == 7
+    assert by_t[t_same.strftime("%Y-%m-%dT%H:%M:00Z")]["spot"] == pytest.approx(501.0)
+    assert by_t[t_missing.strftime("%Y-%m-%dT%H:%M:00Z")]["spot"] == pytest.approx(510.5)
+    assert len(exposure_center.load_centers("SPY", day, base_dir=base)) == 7
 
 
 def test_eth_rejection_and_closed_eod_fallbacks(monkeypatch, tmp_path):

@@ -140,7 +140,12 @@ export default function CentersChart({
   const [rangePct, setRangePct] = useState<number>(0.05);
   const [showBands, setShowBands] = useState<boolean>(false);
   const [showOw, setShowOw] = useState<boolean>(true);
-  const [data, setData] = useState<CentersTrajectoryResponse | null>(null);
+  const [data, setData] = useState<{
+    ticker: string;
+    rangePct: number;
+    mode: HeatPositions;
+    res: CentersTrajectoryResponse;
+  } | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
@@ -169,7 +174,7 @@ export default function CentersChart({
       .fetchCentersTrajectory(ticker, rangePct, mode, controller.signal)
       .then((res) => {
         if (!active) return;
-        setData(res);
+        setData({ ticker, rangePct, mode, res });
         setLoading(false);
       })
       .catch((err: unknown) => {
@@ -183,7 +188,16 @@ export default function CentersChart({
     };
   }, [ticker, rangePct, mode, refreshKey]);
 
-  const points = useMemo(() => (data && data.ticker === ticker ? data.points : []), [data, ticker]);
+  const matchedData = useMemo(() => {
+    if (!data) return null;
+    if (data.ticker !== ticker) return null;
+    if (Math.abs(data.rangePct - rangePct) >= 1e-9) return null;
+    if (data.mode !== mode) return null;
+    if (data.res.ticker !== ticker) return null;
+    return data.res;
+  }, [data, ticker, rangePct, mode]);
+
+  const points = useMemo(() => (matchedData ? matchedData.points : []), [matchedData]);
   const pointByChartTime = useMemo(() => {
     const m = new Map<number, CentersPoint>();
     for (const p of points) {
@@ -194,9 +208,9 @@ export default function CentersChart({
   }, [points]);
 
   const activeOw: OpeningWindow | undefined = useMemo(() => {
-    if (!data || data.ticker !== ticker) return undefined;
-    return data.opening_windows?.[weight] ?? data.opening_window;
-  }, [data, ticker, weight]);
+    if (!matchedData) return undefined;
+    return matchedData.opening_windows?.[weight] ?? matchedData.opening_window;
+  }, [matchedData, weight]);
 
   // Reset hover when ticker/range changes.
   useEffect(() => {
@@ -399,11 +413,11 @@ export default function CentersChart({
     }
 
     const fitKey = `${ticker}:${rangePct}:${mode}:${fut?.symbol ?? "idx"}`;
-    if (points.length >= 2 && fitKeyRef.current !== fitKey) {
+    if (matchedData && points.length >= 2 && fitKeyRef.current !== fitKey) {
       fitKeyRef.current = fitKey;
       chart.timeScale().fitContent();
     }
-  }, [points, weight, showBands, showOw, activeOw, fut, ticker, rangePct, mode]);
+  }, [matchedData, points, weight, showBands, showOw, activeOw, fut, ticker, rangePct, mode]);
 
   const activePoint: CentersPoint | null = useMemo(() => {
     if (!points.length) return null;
@@ -421,11 +435,11 @@ export default function CentersChart({
   const gexSpread = spotVal != null && gexVal != null ? gexVal - spotVal : null;
   const vexSpread = spotVal != null && vexVal != null ? vexVal - spotVal : null;
 
-  const badge = statusBadge(data && data.ticker === ticker ? data : null);
+  const badge = statusBadge(matchedData);
   const owTag = owBadge(activeOw);
 
   const showSinglePoint = !loading && !error && points.length === 1;
-  const showUnavailable = !loading && !error && (!data || !data.available || points.length === 0);
+  const showUnavailable = !loading && !error && (!matchedData || !matchedData.available || points.length === 0);
 
   return (
     <div className="cc-wrap" style={{ height }}>
@@ -537,7 +551,7 @@ export default function CentersChart({
           <div className="cc-overlay">
             <div className="cc-overlay-title">No trajectory data available</div>
             <div>
-              {data?.message ||
+              {matchedData?.message ||
                 "Live intraday center points will populate automatically during RTH sessions."}
             </div>
           </div>
@@ -546,8 +560,8 @@ export default function CentersChart({
         {showSinglePoint && activePoint && (
           <div className="cc-overlay">
             <div className="cc-overlay-title">
-              {data?.status === "eod_single_point"
-                ? `EOD Single Point Snapshot (${data.day ?? "latest"})`
+              {matchedData?.status === "eod_single_point"
+                ? `EOD Single Point Snapshot (${matchedData.day ?? "latest"})`
                 : "Single RTH Frame Recorded"}
             </div>
             <div>

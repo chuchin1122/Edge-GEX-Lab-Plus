@@ -16,7 +16,6 @@ import logging
 import os
 import re
 import shutil
-import tempfile
 import threading
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
@@ -27,6 +26,7 @@ import numpy as np
 
 from gexlab import config
 from gexlab.engine.calendar import NY
+from gexlab.sources.base import atomic_write_bytes
 
 log = logging.getLogger(__name__)
 
@@ -131,21 +131,6 @@ def get_live_ring(ticker: str, day: date) -> list[Any]:
 def reset_ring_cache() -> None:
     with _RING_LOCK:
         _RING.clear()
-
-
-def _atomic_write_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".eod_", suffix=".tmp", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(data)
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
 
 
 def prune(base_dir: Path | None = None, day: date | None = None, max_days: int | None = None) -> list[Path]:
@@ -285,27 +270,33 @@ def archive_column(
         _record_ring(sym, day, col, t_utc)
 
         root = REPLAY_DIR if base_dir is None else base_dir
-        buf = io.BytesIO()
-        np.savez_compressed(
-            buf,
-            v=_FILE_V,
-            day=day.isoformat(),
-            t=t_utc.timestamp(),
-            t_et_min=t_et_min,
-            spot=float(col.spot),
-            at_s=float(col.at_s),
-            is_final_close=is_final_close,
-            expiries=np.array(col.book.expiries, dtype="U10"),
-            **{k: getattr(col.book, k) for k in _ARRAYS},
-        )
-        _atomic_write_bytes(_target_path(root, sym, day), buf.getvalue())
-        prune(root, day, max_days=max_days)
+        eod_ok = True
+        try:
+            buf = io.BytesIO()
+            np.savez_compressed(
+                buf,
+                v=_FILE_V,
+                day=day.isoformat(),
+                t=t_utc.timestamp(),
+                t_et_min=t_et_min,
+                spot=float(col.spot),
+                at_s=float(col.at_s),
+                is_final_close=is_final_close,
+                expiries=np.array(col.book.expiries, dtype="U10"),
+                **{k: getattr(col.book, k) for k in _ARRAYS},
+            )
+            atomic_write_bytes(_target_path(root, sym, day), buf.getvalue())
+            prune(root, day, max_days=max_days)
+        except Exception as exc:  # noqa: BLE001 - eod write failure must not block center tracking
+            eod_ok = False
+            log.warning("replay archive failed for %s %s: %s", sym, day, exc)
+
         try:
             from gexlab import exposure_center
             exposure_center.record_column(sym, day, col, base_dir=root)
         except Exception as exc:  # noqa: BLE001 - sidecar tracker must never break archive
             log.warning("exposure center record failed for %s %s: %s", sym, day, exc)
-        return True
+        return eod_ok
     except Exception as exc:  # noqa: BLE001 - sidecar archive must never break live map
         log.warning("replay archive failed for %s %s: %s", ticker, day, exc)
         return False
