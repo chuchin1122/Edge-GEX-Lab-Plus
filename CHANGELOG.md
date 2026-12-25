@@ -5,6 +5,24 @@ All notable changes to **Edge Greeks Lab** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.0] - 2026-12-25
+
+Release `v2.2.0` adds Phase 4 local guardrails (`Guard`), Matrix/Split UX polish (compact `OI | +Vol` toggle in `Split`, converged time selector, and index/futures tooltip conversion), and backend/frontend P1 hardening on top of `v2.1.0` (`b12b7dc`).
+Zero extra `/chains` requests and zero changes to core GEX math (`bsm.py`, `gex.py`), `store.py`, or `gexlab.db` schema.
+
+### Added
+- **Phase 4 Local Guardrails (`Guard`, `53c1922`)**: Pure frontend `alertGuard` engine, topbar shield chip + popover, non-blocking toast stack, Wall Proximity / Velocity / Sigma Breach rules with cooldown and hysteresis, ETH/EOD suppression gates, optional `voice.ts` TTS reuse, and demo self-test controls.
+- **`Split` View `OI | +Vol` Toggle (`5cb4c76`)**: Added a compact `OI | +Vol` position-basis switch in the `Split` toolbar left of `GEX | VEX | Align` (rendered only in `Split` view to avoid duplicating `Board` controls).
+- **`Matrix` Tooltip Equivalents (`c38101d`, `506aee4`)**: Added real-time `~SPX / ~NDX` equivalent prices in `SPY / QQQ` Index mode tooltips and explicit underlying ticker labels in Futures mode tooltips.
+
+### Changed
+- **Converged Matrix / Split Time Selector (`05a1997`)**: Unified controls around a single primary `Δ 1m | 5m | 15m | 1h` selector; `0DTE` evolution baseline follows automatically (`Auto`: `1m -> 5m`, `5m -> 5m`, `15m -> 15m`, `1h -> 60m`) and shows a compact `0DTE Auto | 30m | Open` override only when `0DTE` is active and non-ETH.
+- Bumped `APP_VERSION` in `gexlab/config.py` and `version` in `web/package.json` to `2.2.0` (leaving `MODEL_VERSION = "1.1"` and `GATE_VERSION = "1.3"` unchanged).
+
+### Fixed
+- **Backend Concurrency & Archive Hardening (`05a1997`)**: Added per-`(ticker, day)` bucket locking and merge-on-backfill for `centers.json`; reused `atomic_write_bytes` for `eod.npz` and `rv20_cache.json` (under `_RV_LOCK`); blocked ETH, non-RTH, and `stale` chains from overwriting `vol_history.db`; decoupled `exposure_center.record_column()` from `eod.npz` write errors; and aligned `/api/vol/surface` error fallback payloads with `VolSurfaceView`.
+- **Frontend Races & UX Fixes (`05a1997`)**: Eliminated duplicate `/api/contour/matrix` requests in `SplitView` via controlled `matrixData`; incremented `seq.current` in `useAsync` disabled/cleanup paths and guarded `LiveMap` `fetchedAt` updates by ticker; fixed cross-ticker futures conversion and transient `live` reset-key clearing in `AlertGuard`; and bound `CentersChart` responses to request params before updating `fitKeyRef` and calling `fitContent()`.
+
 ## [2.1.0] - 2026-12-25
 
 Feature release bundling Phase 2 (Forward Implied Probability Cone, Tempest-Lite `VolPanel` upgrades, and topbar `Sigma` daily move ruler) and Phase 3 (GEX/VEX exposure-weighted price center trajectory and lazy-loaded `Centers` tab).
