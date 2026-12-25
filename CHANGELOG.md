@@ -5,6 +5,23 @@ All notable changes to **Edge Greeks Lab** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.1.0] - 2026-12-25
+
+Feature release bundling Phase 2 (Forward Implied Probability Cone, Tempest-Lite `VolPanel` upgrades, and topbar `Sigma` daily move ruler) and Phase 3 (GEX/VEX exposure-weighted price center trajectory and lazy-loaded `Centers` tab).
+Built cleanly on top of `v2.0.0` (`61a4963`) with 0 extra `/chains` requests and no changes to core GEX math, capture eligibility gates, or `gexlab.db` schema.
+
+### Added
+- **Phase 2 (`9e0ce68`): Forward Implied Probability Cone & Tempest-Lite Vol Upgrades**:
+  - **Forward Implied Probability Cone (`gexlab/engine/prob_cone.py`, `ProbConeLayer.tsx`)**: Renders `P10-90 / P25-75` and `1sigma / 2sigma` forward bands using a Skew-Adjusted Lognormal model on the RTH trading-hour clock, with a `Cone` toggle in `SplitView` and EOD/ETH/terminal window safeguards.
+  - **Tempest-Lite `VolPanel` Upgrade (`gexlab/engine/vol_surface.py`, `VolPanel.tsx`)**: Adds a `1D / 1W / 30D* / 3M*` horizon move strip with honest `proxy_scaled` labeling, Call/Put Tilt, and a Contango/Backwardation term-structure badge.
+  - **Topbar `Sigma` Daily Move Ruler (`LiveMap.tsx`)**: Displays `Move: ±X.XXσ` vs `prev_close` by reusing the shared `volSurface` payload (0 extra `/chains` requests).
+- **Phase 3 (`0757f70`): GEX/VEX Exposure-Weighted Price Center Trajectory**:
+  - **Exposure Center Engine & Archive (`gexlab/exposure_center.py`, `gexlab/replay_archive.py`)**: Computes GEX/VEX exposure-weighted price center trajectories with `Top P25` default and `Full` toggle, weighted `±1σ` bands, `09:30-09:45 ET` Opening Window Envelope, and atomic daily `centers.json` persistence (0 extra `/chains` requests).
+  - **Lazy-Loaded `Centers` Tab (`CentersChart.tsx`, `HeatViews.tsx`)**: Adds a code-split `Centers` tab powered by `lightweight-charts@^4.2.3` with `Futures Equivalent` support.
+
+### Changed
+- Bumped `APP_VERSION` in `gexlab/config.py` and `version` in `web/package.json` to `2.1.0` (leaving `MODEL_VERSION = "1.1"` and `GATE_VERSION = "1.3"` unchanged).
+
 ## [2.0.0] - 2026-12-24
 
 First full major milestone release of **Edge Greeks Lab**, superseding `v1.7.2-plus.1`.

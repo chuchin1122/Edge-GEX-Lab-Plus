@@ -1,4 +1,4 @@
-# Edge Greeks Lab (`v2.0.0`)
+# Edge Greeks Lab (`v2.1.0`)
 
 > **Community fork of [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) (`v1.7.2` / `d606559`).**
 > Extends the upstream local GEX terminal with multi-Greeks analytics, a viewport-fitted Split dealer view, dynamic node classification & intraday velocity, single-frame EOD anchoring, and a dedicated volatility surface panel while keeping the core GEX engine (`contract_gex()`, `finalize()`, `is_eligible()`, `coverage()`) and `gexlab.db` schema intact. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
@@ -10,7 +10,9 @@
 | **Multi-Greeks & Matrix** | Pure Black-Scholes VEX (`bsm.vanna`, with 0DTE `T < 0.5h` clamp guardrail), `GEX \| VEX \| Align` 3-state view with live `Vol drift` context, multi-expiry **`Contour Matrix`** (Magma & Diverging scales, inline genuine 0DTE `Δ%` pills, `OI=0 · Vol fallback` indicators), and the read-only **`ContourCard`** structure panel (`dominant_wall`, `vex_peak`, `gex_vex_align`). |
 | **Split Dealer View** | Viewport-fitted side-by-side **`Split`** layout pairing `Contour Matrix` with the interactive **`Dealer Chart · PULSE`** SVG panel and bidirectional strike hover/pin linking. |
 | **Dynamic Nodes & Single-Frame EOD Anchor** | Node classification (`KING ★`, `Gatekeeper`, `G+`, `G-`, `ATM`), `All \| Top 20 \| Key` focus filter (always keeps `SPOT`/`ATM`, leaves heatmap normalization untouched), 60-minute in-memory rolling velocity ring (`Δ1m / 5m / 15m / 1h` via `/api/nodes/dynamics`), collapsible `Movers` strip with multi-window `Halo` indicator, and atomic single-frame daily EOD snapshot (`eod.npz`) anchoring for pre-market, after-hours, and ETH sessions. |
-| **Volatility & ETH / Futures** | **`Volatility`** panel (IV term structure, 25Δ skew, RV20/VRP, IV Rank/Percentile backed by daily SQLite archive `vol_history.db`), SPX non-RTH **ETH `/ES`-implied** refresh with persisted base-chain fallback, and **`Index / Futures`** equivalent conversion wired across `ContourMatrix`, `ContourCard`, `SplitView`, and EOD banners. |
+| **Implied Cone & Sigma Ruler** | Forward Implied Probability Cone (`P10-90 / P25-75`, `1sigma / 2sigma`, Skew-Adjusted Lognormal on the RTH trading-hour clock) via the `Cone` toggle in `SplitView`, EOD/ETH/terminal window safeguards, and topbar `Sigma` daily move ruler (`Move: ±X.XXσ` vs `prev_close`, 0 extra `/chains` requests). |
+| **Exposure Centers Trajectory** | GEX/VEX exposure-weighted price center trajectory (`Top P25` default + `Full` toggle, weighted `±1σ` bands, `09:30-09:45 ET` Opening Window Envelope, atomic daily `centers.json`, 0 extra `/chains` requests) rendered in a lazy-loaded **`Centers`** tab powered by `lightweight-charts`. |
+| **Volatility & ETH / Futures** | Tempest-Lite **`Volatility`** panel (IV term structure, 25Δ skew, RV20/VRP, IV Rank/Percentile backed by daily SQLite archive `vol_history.db`, `1D / 1W / 30D* / 3M*` horizon move strip with honest `proxy_scaled` labeling, Call/Put Tilt, Contango/Backwardation badge), SPX non-RTH **ETH `/ES`-implied** refresh with persisted base-chain fallback, and **`Index / Futures`** equivalent conversion wired across `ContourMatrix`, `ContourCard`, `SplitView`, `Centers`, and EOD banners. |
 | **Brand & UX** | Rebranded `Edge Greeks Lab` visual identity (logo, favicon, title, update banner), unified portal-based `<DarkTip>` tooltips, subtle SWR refresh motion guards, and 100% English dark-terminal UI copy. |
 
 ### Additional Dependency (`nightwatch-contour`) & Development Commands
@@ -31,9 +33,9 @@
   npm --prefix web run build
   ```
 
-### Roadmap
+### Recent Milestones
 
-- **Phase 2:** Forward Implied Probability Cone (`P10–90 / P25–75`) and Tempest-style Sigma / Skew upgrades.
+- **`v2.1.0` (Phase 2 & Phase 3):** Shipped Forward Implied Probability Cone (`P10-90 / P25-75`), Tempest-Lite `VolPanel` upgrades, topbar `Sigma` daily move ruler, and GEX/VEX exposure-weighted price center trajectory (`Centers` tab).
 
 ---
 
