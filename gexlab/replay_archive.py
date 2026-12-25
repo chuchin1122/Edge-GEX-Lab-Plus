@@ -300,6 +300,11 @@ def archive_column(
         )
         _atomic_write_bytes(_target_path(root, sym, day), buf.getvalue())
         prune(root, day, max_days=max_days)
+        try:
+            from gexlab import exposure_center
+            exposure_center.record_column(sym, day, col, base_dir=root)
+        except Exception as exc:  # noqa: BLE001 - sidecar tracker must never break archive
+            log.warning("exposure center record failed for %s %s: %s", sym, day, exc)
         return True
     except Exception as exc:  # noqa: BLE001 - sidecar archive must never break live map
         log.warning("replay archive failed for %s %s: %s", ticker, day, exc)

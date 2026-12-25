@@ -789,7 +789,7 @@ export function HeatProfiles({ d, fut, height, tf, fitDay }: { d: HeatMap; fut?:
 
 // ---------------------------------------------------------------- panel body (fetch, positions toggle, notes)
 
-export type MapView = "map" | HeatView | "vol" | "split";
+export type MapView = "map" | HeatView | "vol" | "split" | "centers";
 const VIEW_KEY = "gexlab.view";
 const POS_KEY = "gexlab.heatPositions";
 const TF_KEY = "gexlab.heatTimeframe";
@@ -798,6 +798,7 @@ export const VIEW_OPTIONS: { value: MapView; label: string; title: string }[] = 
   { value: "map", label: "Map", title: "GEX by strike, the map you know" },
   { value: "board", label: "Board", title: "Strike by expiry heatmap" },
   { value: "split", label: "Split", title: "Side-by-side Contour Matrix and Dealer K-line chart with linked strikes" },
+  { value: "centers", label: "Centers", title: "GEX and VEX exposure-weighted price center trajectory" },
   { value: "session", label: "Session", title: "Strike by minute heatmap with candles" },
   { value: "profiles", label: "Profiles", title: "Candles beside GEX and charm, with 15, 30 and 60 minutes ago" },
   { value: "pane", label: "Price pane", title: "Candles on a GEX-shaded background beside the bars" },

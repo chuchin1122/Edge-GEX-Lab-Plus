@@ -340,6 +340,12 @@ try:   # volatility surface panel (gexlab/vol_api); optional, must never take do
 except Exception as _e:  # noqa: BLE001
     log.warning("vol router not loaded: %s", _e)
 
+try:   # exposure center trajectory (gexlab/exposure_center); optional, must never take down the core API
+    from gexlab.exposure_center import router as _centers_router
+    app.include_router(_centers_router)
+except Exception as _e:  # noqa: BLE001
+    log.warning("exposure center router not loaded: %s", _e)
+
 _dist = config.ROOT / "web" / "dist"
 if _dist.is_dir():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="web")

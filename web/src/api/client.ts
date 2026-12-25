@@ -1,4 +1,5 @@
 import type {
+  CentersTrajectoryResponse,
   ContourBaseline,
   ContourEvolution,
   ContourMatrixData,
@@ -126,5 +127,15 @@ export const api = {
         expiries: opts.expiries && opts.expiries.length > 0 ? opts.expiries.join(",") : undefined,
         preview_eod: opts.previewEod ? true : undefined,
       })}`,
+    ),
+  fetchCentersTrajectory: (
+    ticker: string,
+    rangePct = 0.05,
+    mode: HeatPositions = "oi",
+    signal?: AbortSignal,
+  ) =>
+    http<CentersTrajectoryResponse>(
+      `/api/centers/trajectory?${q({ ticker, range_pct: rangePct, mode })}`,
+      signal ? { signal } : undefined,
     ),
 };

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDrift, VolSurfaceView } from "../api/types";
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
@@ -16,6 +16,8 @@ import VoiceAlerts from "../components/VoiceAlerts";
 import { FUTURES_TICKERS, convOf, futPx, toFut, type FutConv, type StoredOverride } from "../lib/futures";
 import { useAsync, useNow } from "../lib/hooks";
 import { liveOf, spotOf } from "../lib/live";
+
+const CentersChart = lazy(() => import("../components/CentersChart"));
 
 const REFRESH_S = 60;
 const ETH_REFRESH_S = 30;
@@ -469,6 +471,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const heatTitle: Record<Exclude<MapView, "map">, string> = {
     board: "GEX by strike and expiry",
     split: "Matrix & Dealer K-line split",
+    centers: "GEX & VEX Center trajectory",
     session: "GEX by strike through the session",
     profiles: "GEX and charm profiles",
     pane: "Price beside GEX",
@@ -476,7 +479,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   };
 
   // Candle views zoom to the day by default; a picked range shows exactly those strikes.
-  const candleView = view !== "map" && view !== "board" && view !== "vol" && view !== "split";
+  const candleView = view !== "map" && view !== "board" && view !== "vol" && view !== "split" && view !== "centers";
   const chartPanel = view === "split" ? (
     <Panel
       className="chart-panel sv-sticky-panel"
@@ -505,6 +508,25 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         volDrift={m?.vol_drift ?? null}
         volSurface={volSurface}
       />
+    </Panel>
+  ) : view === "centers" ? (
+    <Panel
+      className="chart-panel vp-sticky-panel"
+      title={
+        <>
+          {viewTabs} <span style={{ marginLeft: 10 }}>{heatTitle.centers}</span>
+        </>
+      }
+    >
+      <Suspense
+        fallback={
+          <div style={{ height: chartH, display: "flex", alignItems: "center", justifyContent: "center", color: "var(--muted)", fontSize: 12 }}>
+            Loading Centers chart...
+          </div>
+        }
+      >
+        <CentersChart ticker={ticker} height={chartH} fut={conv} refreshKey={m?.as_of ?? null} />
+      </Suspense>
     </Panel>
   ) : view === "vol" ? (
     <Panel

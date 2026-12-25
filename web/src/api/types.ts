@@ -1207,3 +1207,68 @@ export interface NodeDynamicsResponse {
   };
   rows: NodeDynamicsRow[];
 }
+
+// ---------- exposure centers trajectory (/api/centers/trajectory, read-only)
+export type CentersWeightMode = "top25" | "full";
+
+export type OpeningWindowStatus =
+  | "collecting"
+  | "frozen"
+  | "partial"
+  | "unavailable_late_start"
+  | "unavailable";
+
+export interface CentersBandMetrics {
+  gex_center: number | null;
+  gex_upper: number | null;
+  gex_lower: number | null;
+  gex_std: number | null;
+  net_bias_g: number | null;
+  gex_strikes: number;
+  vex_center: number | null;
+  vex_upper: number | null;
+  vex_lower: number | null;
+  vex_std: number | null;
+  net_bias_v: number | null;
+  vex_strikes: number;
+}
+
+export interface CentersPoint {
+  t: string;
+  t_et_min: number;
+  spot: number;
+  top25: CentersBandMetrics;
+  full: CentersBandMetrics;
+}
+
+export interface OpeningWindow {
+  status: OpeningWindowStatus;
+  frozen: boolean;
+  start_et: string;
+  end_et: string;
+  sample_count: number;
+  ow_gex: [number, number] | null;
+  ow_vex: [number, number] | null;
+  ow_spot: [number, number] | null;
+  envelope: [number, number] | null;
+}
+
+export interface CentersTrajectoryResponse {
+  available: boolean;
+  ticker: string;
+  day?: string;
+  as_of?: string;
+  session_mode?: "rth" | "pre_market" | "closed" | "eth_es_implied" | string;
+  status: "ok" | "eod_single_point" | "unavailable" | string;
+  source: string;
+  frozen?: boolean;
+  range_pct?: number;
+  mode?: HeatPositions;
+  weight?: CentersWeightMode;
+  live_spot?: number;
+  eod_spot?: number;
+  message?: string;
+  opening_window?: OpeningWindow;
+  opening_windows?: Record<CentersWeightMode, OpeningWindow>;
+  points: CentersPoint[];
+}
