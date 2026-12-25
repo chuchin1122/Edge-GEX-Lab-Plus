@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDrift } from "../api/types";
+import type { Dex, Expiration, FuturesView, GexMap, Magnitude, SearchHit, VolDrift, VolSurfaceView } from "../api/types";
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
 import ContourCard from "../components/ContourCard";
 import GuidancePanel from "../components/GuidancePanel";
@@ -301,6 +301,14 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const sm = volOn && !volFailed ? vm : m;
   const volShown = sm?.positions_used === "oi_vol";
 
+  // Shared volatility surface payload (0 extra /chains calls) reused by SplitView cone, VolPanel, and top bar ruler.
+  const volSurfaceQ = useAsync<VolSurfaceView>(
+    () => api.volSurface(ticker),
+    [ticker, m?.as_of ?? null],
+    m !== null,
+  );
+  const volSurface = volSurfaceQ.data && volSurfaceQ.data.ticker === ticker ? volSurfaceQ.data : null;
+
   const frozen = m?.frozen_today ?? null;
   const showFrozen = overlay && frozen !== null;
   const levels: ProfileLevels | null = sm
@@ -316,6 +324,21 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const chartH = present ? Math.max(420, winH - 560 - magRow - captionRows * 26) : Math.max(500, winH - 330 - captionRows * 22);
 
   // top bar status
+  const sigmaToday = volSurface?.sigma_today?.available ? volSurface.sigma_today : null;
+  const sigmaTip = sigmaToday
+    ? `Today move vs prior close (${sigmaToday.prev_close_date ?? "n/a"}): Spot ${sigmaToday.spot?.toFixed(2) ?? "n/a"}, Prev Close ${sigmaToday.prev_close?.toFixed(2) ?? "n/a"}, Move ${sigmaToday.move_abs != null && sigmaToday.move_abs >= 0 ? "+" : ""}${sigmaToday.move_abs?.toFixed(2) ?? "n/a"} (${sigmaToday.move_pct != null && sigmaToday.move_pct >= 0 ? "+" : ""}${sigmaToday.move_pct?.toFixed(2) ?? "n/a"}%), 1D 1-sigma ${sigmaToday.sigma_1d_abs?.toFixed(2) ?? "n/a"} (IV ${sigmaToday.iv_atm_pct?.toFixed(1) ?? "n/a"}% from ${sigmaToday.iv_source_expiry ?? "n/a"})${sigmaToday.eth ? " [ETH implied spot]" : ""}.`
+    : null;
+  const sigmaColor =
+    sigmaToday && sigmaToday.move_sigma != null
+      ? Math.abs(sigmaToday.move_sigma) >= 1.5
+        ? "#fbbf24"
+        : sigmaToday.move_sigma >= 1.0
+          ? "#34d399"
+          : sigmaToday.move_sigma <= -1.0
+            ? "#f87171"
+            : "#cbd5e1"
+      : "#cbd5e1";
+
   const feedState = !m ? "none" : isEthImplied ? "eth" : !m.feed.market_open ? "closed" : m.feed.stale ? "stale" : "live";
   const ethTip = ethImplied
     ? `ETH / ES-implied mode (non-RTH): live ${ethImplied.futures_symbol} (${ethImplied.futures_price.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}) minus ${ethImplied.basis_source.replace(/_/g, " ")} basis (${ethImplied.basis >= 0 ? "+" : ""}${ethImplied.basis.toFixed(2)}) = implied SPX ${ethImplied.implied_spot.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}. Recomputed over frozen OI/IV (not live RTH option quotes); refreshes every ${ETH_REFRESH_S}s.`
@@ -355,6 +378,21 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           <span>
             OI date <b>{dayShort(m.oi_date)}</b>
           </span>
+          {sigmaToday && sigmaToday.move_sigma != null ? (
+            <>
+              <span className="sep hide-sm" />
+              <DarkTip text={sigmaTip} clickToggle>
+                <span className="hide-sm" tabIndex={0} style={{ cursor: "help" }}>
+                  Move:{" "}
+                  <b style={{ color: sigmaColor }}>
+                    {sigmaToday.move_sigma >= 0 ? "+" : ""}
+                    {sigmaToday.move_sigma.toFixed(2)}σ
+                  </b>
+                  {sigmaToday.eth ? <span style={{ color: "#2fe6ff", marginLeft: 3 }}>ETH</span> : null}
+                </span>
+              </DarkTip>
+            </>
+          ) : null}
           {m.oi_source?.label ? (
             <>
               <span className="sep hide-sm" />
@@ -371,7 +409,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
       ),
       progress: paused || !fetchedAt ? null : Math.min(1, elapsed / refreshS),
     },
-    [m, feedState, ethTip, refreshS, map.error, fatal, paused, fetchedAt, Math.floor(elapsed * 4)],
+    [m, feedState, ethTip, sigmaToday, sigmaTip, sigmaColor, refreshS, map.error, fatal, paused, fetchedAt, Math.floor(elapsed * 4)],
   );
 
   const chooseTicker = useCallback(
@@ -465,6 +503,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         height={chartH}
         refreshKey={m?.as_of ?? null}
         volDrift={m?.vol_drift ?? null}
+        volSurface={volSurface}
       />
     </Panel>
   ) : view === "vol" ? (
@@ -476,7 +515,14 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         </>
       }
     >
-      <VolPanel ticker={ticker} refreshKey={m?.as_of ?? null} height={chartH} />
+      <VolPanel
+        ticker={ticker}
+        refreshKey={m?.as_of ?? null}
+        height={chartH}
+        volSurface={volSurface}
+        volLoading={volSurfaceQ.loading}
+        volError={volSurfaceQ.error}
+      />
     </Panel>
   ) : view !== "map" ? (
     <Panel

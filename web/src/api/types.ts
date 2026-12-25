@@ -1017,6 +1017,90 @@ export interface VolIvRank {
   label: string;
 }
 
+export interface ProbConeBand {
+  label?: string;
+  available: boolean;
+  status: string;
+  method?: string;
+  spot?: number;
+  t_trading_years?: number;
+  remaining_min?: number | null;
+  iv_atm_pct?: number;
+  iv_expiry?: string | null;
+  skew_expiry?: string | null;
+  put_25d_iv_pct?: number | null;
+  call_25d_iv_pct?: number | null;
+  p10?: number;
+  p25?: number;
+  p75?: number;
+  p90?: number;
+  sigma1_low?: number;
+  sigma1_high?: number;
+  sigma2_low?: number;
+  sigma2_high?: number;
+  frozen_iv?: boolean;
+  terminal_window?: boolean;
+}
+
+export interface ProbConeData {
+  available: boolean;
+  mode: "live" | "market_closed" | "eth_frozen_iv" | string;
+  spot: number | null;
+  method: string | null;
+  iv_atm_pct: number | null;
+  iv_expiry: string | null;
+  skew_expiry: string | null;
+  put_25d_iv_pct: number | null;
+  call_25d_iv_pct: number | null;
+  remaining_min: number | null;
+  terminal_window: boolean;
+  iv_clamped_from_0dte: boolean;
+  frozen_iv: boolean;
+  clock_basis: string;
+  horizons: Record<string, ProbConeBand>;
+  next_session_1d: ProbConeBand | null;
+  reason?: string;
+  note?: string;
+}
+
+export interface VolHorizonMove {
+  horizon: "1D" | "1W" | "30D" | "3M" | string;
+  iv_pct: number;
+  move_pct: number;
+  move_abs: number;
+  expiry: string;
+  proxy_scaled: boolean;
+  trading_dte_days: number;
+  target_trading_days: number;
+}
+
+export interface VolSkewTilt {
+  available: boolean;
+  expiry: string | null;
+  settlement: string | null;
+  dte_days: number | null;
+  atm_iv_pct: number | null;
+  put_wing_pts: number | null;
+  call_wing_pts: number | null;
+  tilt_pts: number | null;
+  tilt_norm: number | null;
+}
+
+export interface VolSigmaToday {
+  available: boolean;
+  prev_close?: number;
+  prev_close_date?: string;
+  spot?: number;
+  move_abs?: number;
+  move_pct?: number;
+  sigma_1d_abs?: number;
+  move_sigma?: number;
+  iv_atm_pct?: number;
+  iv_source_expiry?: string | null;
+  eth: boolean;
+  reason?: string;
+}
+
 export interface VolSurfaceView {
   available: boolean;
   ticker: string;
@@ -1043,6 +1127,10 @@ export interface VolSurfaceView {
   rv: VolRvInfo;
   iv_rank: VolIvRank;
   warnings?: string[];
+  prob_cone?: ProbConeData;
+  horizon_moves?: VolHorizonMove[];
+  skew_tilt?: VolSkewTilt;
+  sigma_today?: VolSigmaToday;
 }
 
 // ---------- dynamic nodes (/api/nodes/dynamics, read-only)

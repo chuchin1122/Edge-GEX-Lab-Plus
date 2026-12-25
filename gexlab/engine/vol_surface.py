@@ -15,8 +15,8 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from gexlab import config, vol_archive
-from gexlab.engine import bsm, voldrift
-from gexlab.engine.calendar import TradingCalendar, settlement_dt
+from gexlab.engine import bsm, prob_cone, voldrift
+from gexlab.engine.calendar import NY, TradingCalendar, settlement_dt
 from gexlab.models import Chain
 
 log = logging.getLogger(__name__)
@@ -185,7 +185,19 @@ def _fetch_daily_closes_default(ticker: str, last_completed: date) -> tuple[list
             )
             if r.status_code == 200:
                 candles = (r.json() or {}).get("candles") or []
-                closes = [float(c["close"]) for c in candles if c.get("close") is not None]
+                closes = []
+                for c in candles:
+                    if c.get("close") is None:
+                        continue
+                    dt_ms = c.get("datetime")
+                    if dt_ms is not None:
+                        try:
+                            bar_day = datetime.fromtimestamp(float(dt_ms) / 1000.0, tz=NY).date()
+                            if bar_day > last_completed:
+                                continue
+                        except (TypeError, ValueError, OSError):
+                            pass
+                    closes.append(float(c["close"]))
                 if len(closes) >= 21:
                     return closes, f"schwab_daily ({ticker})"
     except Exception as exc:  # noqa: BLE001
@@ -200,12 +212,29 @@ def _fetch_daily_closes_default(ticker: str, last_completed: date) -> tuple[list
     try:
         from gexlab import magnitude
         bars = magnitude.fetch_daily_bars(sym, start, last_completed, adjustment="split")
-        closes = [float(b["c"]) for b in bars if b.get("c") is not None]
+        closes = []
+        for b in bars:
+            if b.get("c") is None:
+                continue
+            t_raw = b.get("t")
+            if t_raw is not None:
+                try:
+                    bar_day = datetime.fromisoformat(str(t_raw).replace("Z", "+00:00")).astimezone(NY).date()
+                    if bar_day > last_completed:
+                        continue
+                except (TypeError, ValueError):
+                    pass
+            closes.append(float(b["c"]))
         if len(closes) >= 21:
             return closes, label
     except Exception as exc:  # noqa: BLE001
         log.debug("RV20 alpaca daily fetch skipped for %s: %s", sym, exc)
     return [], "unavailable"
+
+
+def _extract_prev_close(closes: list[float]) -> float | None:
+    clean = [float(x) for x in closes if x is not None and math.isfinite(x) and x > 0]
+    return round(clean[-1], 4) if clean else None
 
 
 def get_rv20(
@@ -215,10 +244,17 @@ def get_rv20(
     fetch_closes=None,
     clock=_time.time,
 ) -> dict:
-    """24h-cached RV20 lookup for ``ticker`` as of ``last_completed``."""
+    """24h-cached RV20 and prev_close lookup for ``ticker`` as of ``last_completed``."""
     sym = ticker.upper()
     if config.is_demo() and fetch_closes is None:
-        return {"rv20_pct": 14.2, "source": "demo_fixture", "as_of": last_completed.isoformat(), "available": True}
+        return {
+            "rv20_pct": 14.2,
+            "source": "demo_fixture",
+            "as_of": last_completed.isoformat(),
+            "available": True,
+            "prev_close": None,
+            "prev_close_date": None,
+        }
 
     day_key = last_completed.isoformat()
     cache_key = (sym, day_key)
@@ -226,7 +262,11 @@ def get_rv20(
     with _RV_LOCK:
         mem = _RV_MEM.get(cache_key)
         if mem and (now_s - mem.get("_ts", 0.0)) < _RV_TTL_S:
-            return {k: v for k, v in mem.items() if k != "_ts"}
+            return {
+                **{k: v for k, v in mem.items() if k != "_ts"},
+                "prev_close": mem.get("prev_close"),
+                "prev_close_date": mem.get("prev_close_date"),
+            }
 
     if fetch_closes is None:
         disk = _read_rv_disk()
@@ -234,7 +274,12 @@ def get_rv20(
         if isinstance(entry, dict) and (now_s - entry.get("_ts", 0.0)) < _RV_TTL_S:
             with _RV_LOCK:
                 _RV_MEM[cache_key] = entry
-            return {k: v for k, v in entry.items() if k != "_ts"}
+            # Backward compatible with older cache entries lacking prev_close.
+            return {
+                **{k: v for k, v in entry.items() if k != "_ts"},
+                "prev_close": entry.get("prev_close"),
+                "prev_close_date": entry.get("prev_close_date"),
+            }
 
     loader = fetch_closes or _fetch_daily_closes_default
     try:
@@ -243,11 +288,14 @@ def get_rv20(
         log.debug("RV20 loader failed for %s: %s", sym, exc)
         closes, source = [], "error"
     rv = compute_rv20_from_closes(closes)
+    prev_close = _extract_prev_close(closes)
     result = {
         "available": rv is not None,
         "rv20_pct": rv,
         "source": source,
         "as_of": day_key,
+        "prev_close": prev_close,
+        "prev_close_date": day_key if prev_close is not None else None,
     }
     if rv is not None:
         stored = {**result, "_ts": now_s}
@@ -319,10 +367,23 @@ def analyze_vol_surface(
 
     iv_rank = vol_archive.iv_rank_stats(chain.ticker, atm_iv_pct, db_path=db_path)
 
+    spot = float(chain.spot.price)
+    is_eth = getattr(chain, "session_mode", None) == "eth_es_implied"
+    cone = prob_cone.build_prob_cone(chain, cal, term=term, skew=skew)
+    horizon_moves = prob_cone.compute_horizon_moves(spot, term, chain.valuation, cal)
+    skew_tilt = prob_cone.compute_skew_tilt(skew, term, skew_ref=skew_ref, ref_pt=ref_pt)
+    sigma_today = prob_cone.compute_sigma_today(
+        spot,
+        rv20_info.get("prev_close") if rv20_info else None,
+        rv20_info.get("prev_close_date") if rv20_info else None,
+        term,
+        is_eth=is_eth,
+    )
+
     return {
         "available": bool(term or skew),
         "ticker": chain.ticker,
-        "spot": float(chain.spot.price),
+        "spot": spot,
         "session_date_et": sess_day.isoformat(),
         "valuation": chain.valuation.isoformat(),
         "session_mode": getattr(chain, "session_mode", None),
@@ -342,4 +403,8 @@ def analyze_vol_surface(
         "rv": rv20_info,
         "iv_rank": iv_rank,
         "warnings": list(chain.warnings) if getattr(chain, "warnings", None) else [],
+        "prob_cone": cone,
+        "horizon_moves": horizon_moves,
+        "skew_tilt": skew_tilt,
+        "sigma_today": sigma_today,
     }

@@ -16,8 +16,19 @@ function fmtPct(v: number | null | undefined, digits = 1): string {
 }
 
 function fmtSignedPts(v: number | null | undefined, digits = 1): string {
-  if (v == null || !Number.isFinite(v)) return "—";
+  if (v == null || !Number.isFinite(v)) return "n/a";
   return `${v >= 0 ? "+" : ""}${v.toFixed(digits)} pts`;
+}
+
+function termRegime(points: VolSurfacePoint[]): { label: string; kind: "contango" | "back" | "flat" } | null {
+  if (points.length < 2) return null;
+  const first = points[0].atm_iv_pct;
+  const last = points[points.length - 1].atm_iv_pct;
+  if (!Number.isFinite(first) || !Number.isFinite(last)) return null;
+  const diff = last - first;
+  if (diff >= 0.3) return { label: "Contango", kind: "contango" };
+  if (diff <= -0.3) return { label: "Backwardation", kind: "back" };
+  return { label: "Flat", kind: "flat" };
 }
 
 function TermStructureChart({
@@ -209,29 +220,40 @@ export default function VolPanel({
   ticker,
   refreshKey,
   height,
+  volSurface,
+  volLoading,
+  volError,
 }: {
   ticker: string;
   refreshKey: string | null;
   height: number;
+  volSurface?: VolSurfaceView | null;
+  volLoading?: boolean;
+  volError?: Error | null;
 }) {
+  // Reuse shared volSurface state from LiveMap to avoid duplicate /api/vol/surface requests.
+  const useShared = volSurface !== undefined;
   const res = useAsync<VolSurfaceView>(
     () => api.volSurface(ticker),
     [ticker, refreshKey],
-    true,
+    !useShared,
   );
-  const d = res.data && res.data.ticker === ticker ? res.data : null;
+  const rawData = useShared ? volSurface : res.data;
+  const isLoading = useShared ? Boolean(volLoading) : res.loading;
+  const err = useShared ? (volError ?? null) : res.error;
+  const d = rawData && rawData.ticker === ticker ? rawData : null;
 
-  if (!d && res.error) {
+  if (!d && err) {
     return (
       <div className="vp-empty" style={{ height }}>
-        Could not load Volatility panel: {res.error.message}
+        Could not load Volatility panel: {err.message}
       </div>
     );
   }
   if (!d) {
     return (
       <div className="vp-empty" style={{ height }}>
-        Loading volatility surface…
+        Loading volatility surface...
       </div>
     );
   }
@@ -248,6 +270,10 @@ export default function VolPanel({
   const skew = d.skew_25d ?? [];
   const rv = d.rv;
   const ivr = d.iv_rank;
+  const moves = d.horizon_moves ?? [];
+  const tilt = d.skew_tilt;
+  const regime = termRegime(term);
+  const hasProxyMove = moves.some((mv) => mv.proxy_scaled);
   const isEth = d.session_mode === "eth_es_implied";
 
   return (
@@ -269,7 +295,7 @@ export default function VolPanel({
         </div>
         <span>
           {d.ticker} · {d.session_date_et}
-          {res.loading ? " · refreshing…" : ""}
+          {isLoading ? " · refreshing..." : ""}
         </span>
       </div>
 
@@ -351,10 +377,52 @@ export default function VolPanel({
         </div>
       </div>
 
+      {moves.length > 0 && (
+        <div className="vp-horizon-bar" aria-label="Expected 1-sigma horizon moves">
+          <div className="vp-horizon-grid">
+            {moves.map((mv) => (
+              <DarkTip
+                key={mv.horizon}
+                text={`${mv.horizon}: IV ${mv.iv_pct.toFixed(2)}% on ${mv.expiry} (${mv.trading_dte_days.toFixed(1)} trading days). ${mv.proxy_scaled ? "Scaled proxy via sqrt(T) from cached 7D reference IV (no real expiry at this tenor in cached chain)." : "Matched directly to cached chain expiry."} Implied 1-sigma move, not a forecast.`}
+                clickToggle
+              >
+                <div className={`vp-horizon-item${mv.proxy_scaled ? " is-proxy" : ""}`} tabIndex={0}>
+                  <div className="vp-h-top">
+                    <span className="vp-h-lbl">
+                      {mv.horizon}
+                      {mv.proxy_scaled ? "*" : ""}
+                    </span>
+                    <span className="vp-h-iv">IV {mv.iv_pct.toFixed(1)}%</span>
+                  </div>
+                  <div className="vp-h-val">
+                    ±{mv.move_abs.toFixed(mv.move_abs >= 100 ? 1 : 2)} / ±{mv.move_pct.toFixed(1)}%
+                  </div>
+                  <div className="vp-h-sub">
+                    {shortDate(mv.expiry)} ({mv.trading_dte_days.toFixed(1)}td)
+                  </div>
+                </div>
+              </DarkTip>
+            ))}
+          </div>
+          {hasProxyMove && (
+            <div className="vp-horizon-note">
+              * √T proxy from 7D ref IV (cached chain covers 0-7 calendar days)
+            </div>
+          )}
+        </div>
+      )}
+
       <div className="vp-grid">
         <div className="vp-card">
           <div className="vp-card-head">
-            <span className="vp-card-title">IV Term Structure</span>
+            <span className="vp-card-title">
+              IV Term Structure
+              {regime && (
+                <span className={`vp-regime-badge is-${regime.kind}`}>
+                  {regime.label}
+                </span>
+              )}
+            </span>
             <span className="vp-card-meta">{term.length} expiries</span>
           </div>
           <TermStructureChart points={term} rv20={s.rv20_pct} />
@@ -362,9 +430,23 @@ export default function VolPanel({
 
         <div className="vp-card">
           <div className="vp-card-head">
-            <span className="vp-card-title">25Δ Skew (Put − Call)</span>
+            <span className="vp-card-title">25Δ Skew (Put - Call)</span>
             <span className="vp-card-meta">0DTE excluded · {skew.length} expiries</span>
           </div>
+          {tilt?.available && (
+            <div className="vp-tilt-strip">
+              <span>
+                Put Wing <b>{fmtSignedPts(tilt.put_wing_pts, 2)}</b>
+              </span>
+              <span>
+                Call Wing <b>{fmtSignedPts(tilt.call_wing_pts, 2)}</b>
+              </span>
+              <span>
+                Tilt <b>{fmtSignedPts(tilt.tilt_pts, 2)}</b>
+                {tilt.tilt_norm != null ? ` (${(tilt.tilt_norm * 100).toFixed(1)}%)` : ""}
+              </span>
+            </div>
+          )}
           <SkewChart points={skew} />
         </div>
       </div>

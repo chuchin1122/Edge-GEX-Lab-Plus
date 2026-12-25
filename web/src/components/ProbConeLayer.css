@@ -1,0 +1,208 @@
+.pc-bg {
+  fill: rgba(56, 189, 248, 0.035);
+}
+
+.pc-bg-frozen {
+  fill: rgba(251, 191, 36, 0.045);
+}
+
+.pc-now-line {
+  stroke: rgba(148, 163, 184, 0.42);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.pc-band-outer {
+  fill: #38bdf8;
+  fill-opacity: 0.11;
+  stroke: rgba(56, 189, 248, 0.28);
+  stroke-width: 0.8;
+}
+
+.pc-band-inner {
+  fill: #38bdf8;
+  fill-opacity: 0.23;
+  stroke: rgba(125, 211, 252, 0.5);
+  stroke-width: 0.9;
+}
+
+.pc-band-frozen-outer {
+  fill: #fbbf24;
+  fill-opacity: 0.09;
+  stroke: rgba(251, 191, 36, 0.35);
+  stroke-dasharray: 3 2;
+}
+
+.pc-band-frozen-inner {
+  fill: #fbbf24;
+  fill-opacity: 0.18;
+  stroke: rgba(253, 224, 71, 0.55);
+  stroke-dasharray: 2 2;
+}
+
+.pc-sigma-line {
+  fill: none;
+  stroke: rgba(147, 197, 253, 0.62);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+
+.pc-sigma-frozen {
+  stroke: rgba(252, 211, 77, 0.68);
+}
+
+.pc-s2-tick {
+  stroke: rgba(148, 163, 184, 0.72);
+  stroke-width: 1.2;
+}
+
+.pc-horizon-line {
+  stroke: rgba(148, 163, 184, 0.16);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+}
+
+.pc-horizon-line.is-hot {
+  stroke: rgba(125, 211, 252, 0.65);
+}
+
+.pc-dot {
+  fill: #bae6fd;
+  stroke: #0b0f17;
+  stroke-width: 0.8;
+}
+
+.pc-dot-frozen {
+  fill: #fde68a;
+  stroke: #0b0f17;
+  stroke-width: 0.8;
+}
+
+.pc-anchor {
+  fill: #38bdf8;
+  stroke: #0b0f17;
+  stroke-width: 1;
+}
+
+.pc-anchor-frozen {
+  fill: #fbbf24;
+  stroke: #0b0f17;
+  stroke-width: 1;
+}
+
+.pc-edge-lbl {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8.5px;
+  font-weight: 600;
+  paint-order: stroke;
+  stroke: rgba(11, 15, 23, 0.88);
+  stroke-width: 2.5px;
+}
+
+.pc-axis-txt {
+  fill: #8491a8;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8.5px;
+}
+
+.pc-axis-txt.is-hot {
+  fill: #e0f2fe;
+  font-weight: 700;
+}
+
+.pc-empty-txt {
+  fill: #64748b;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+}
+
+.pc-badge-bg {
+  fill: rgba(15, 23, 42, 0.88);
+  stroke: rgba(125, 211, 252, 0.45);
+  stroke-width: 0.8;
+}
+
+.pc-badge-bg.is-amber {
+  stroke: rgba(251, 191, 36, 0.55);
+}
+
+.pc-badge-txt {
+  fill: #bae6fd;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 8.2px;
+  font-weight: 600;
+}
+
+.pc-badge-txt.is-amber {
+  fill: #fde68a;
+}
+
+.pc-legend-txt {
+  fill: rgba(148, 163, 184, 0.56);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 7.8px;
+  letter-spacing: 0.01em;
+}
+
+.pc-tooltip {
+  position: absolute;
+  z-index: 8;
+  width: 212px;
+  pointer-events: none;
+  background: rgba(11, 15, 23, 0.95);
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  border-radius: 6px;
+  padding: 7px 9px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9.5px;
+  color: #cbd5e1;
+}
+
+.pc-tip-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  color: #f8fafc;
+  font-weight: 700;
+}
+
+.pc-tip-iv {
+  color: #7dd3fc;
+  font-weight: 600;
+}
+
+.pc-tip-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 8px;
+}
+
+.pc-tip-grid > span:nth-child(odd) {
+  color: #8491a8;
+}
+
+.pc-tip-grid > b,
+.pc-tip-grid > span:nth-child(even) {
+  text-align: right;
+  color: #e2e8f0;
+  font-weight: 500;
+}
+
+.pc-tip-warn {
+  margin-top: 5px;
+  color: #fde68a;
+  font-size: 8.8px;
+}
+
+.pc-tip-note {
+  margin-top: 5px;
+  padding-top: 4px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+  color: #94a3b8;
+  font-size: 8.5px;
+}

@@ -12,6 +12,7 @@ import type {
   NodeRole,
   NodeWindow,
   VolDrift,
+  VolSurfaceView,
 } from "../api/types";
 import { gex, strike as fmtStrike } from "../lib/format";
 import { futPx, toFut, type FutConv } from "../lib/futures";
@@ -25,8 +26,34 @@ import {
   readPreviewEodFromUrl,
   roleColor,
 } from "./NodeDynamicsBar";
+import ProbConeLayer, {
+  getVisibleConeBands,
+  ProbConeTooltip,
+  type ConeHoverInfo,
+} from "./ProbConeLayer";
 import { DarkTip } from "./ui";
 import "./SplitView.css";
+
+const CONE_STORAGE_KEY = "gexlab.splitCone";
+
+function readConeOpen(): boolean {
+  try {
+    const raw = window.localStorage.getItem(CONE_STORAGE_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+    /* storage blocked */
+  }
+  return typeof window === "undefined" ? true : window.innerWidth >= 1280;
+}
+
+function storeConeOpen(open: boolean) {
+  try {
+    window.localStorage.setItem(CONE_STORAGE_KEY, open ? "1" : "0");
+  } catch {
+    /* storage blocked */
+  }
+}
 
 interface DealerLevel {
   id: string;
@@ -58,6 +85,7 @@ export default function SplitView({
   height,
   refreshKey,
   volDrift,
+  volSurface,
 }: {
   ticker: string;
   positions: HeatPositions;
@@ -67,6 +95,7 @@ export default function SplitView({
   height: number;
   refreshKey: string | null;
   volDrift?: VolDrift | null;
+  volSurface?: VolSurfaceView | null;
 }) {
   const [tf, setTf] = useState<number>(5);
   const [nodeWindow, setNodeWindow] = useState<NodeWindow>("5m");
@@ -74,13 +103,28 @@ export default function SplitView({
   const [hoverStrike, setHoverStrike] = useState<number | null>(null);
   const [pinnedStrike, setPinnedStrike] = useState<number | null>(null);
   const [hoverBarIdx, setHoverBarIdx] = useState<number | null>(null);
+  const [showCone, setShowCone] = useState<boolean>(readConeOpen);
+  const [coneHoverKey, setConeHoverKey] = useState<string | null>(null);
+  const [coneHoverInfo, setConeHoverInfo] = useState<ConeHoverInfo | null>(null);
   const [svgWrapRef, svgSize] = useMeasure<HTMLDivElement>();
   const previewEod = useMemo(() => readPreviewEodFromUrl(), []);
+
+  const toggleCone = () => {
+    setShowCone((prev) => {
+      const next = !prev;
+      storeConeOpen(next);
+      return next;
+    });
+    setConeHoverKey(null);
+    setConeHoverInfo(null);
+  };
 
   useEffect(() => {
     setHoverStrike(null);
     setPinnedStrike(null);
     setHoverBarIdx(null);
+    setConeHoverKey(null);
+    setConeHoverInfo(null);
   }, [ticker, positions, rangePct]);
 
   const activeStrike = hoverStrike ?? pinnedStrike;
@@ -294,19 +338,35 @@ export default function SplitView({
   const padR = 70;
   const padT = 14;
   const padB = 18;
-  const plotW = W - padL - padR;
+  const coneW = showCone ? Math.round(W < 520 ? 96 : Math.max(96, Math.min(148, W * 0.22))) : 0;
+  const plotW = Math.max(120, W - padL - padR - coneW);
   const plotH = H - padT - padB;
+  const eodAnchored = Boolean(nd?.eod_anchor?.active);
+  const probCone = volSurface && volSurface.ticker === ticker ? volSurface.prob_cone ?? null : null;
+  const coneClipId = `sv-cone-clip-${ticker.replace(/[^A-Za-z0-9_-]/g, "")}`;
 
   const { yMin, yMax } = useMemo(() => {
     const prices: number[] = [];
     for (const b of bars) {
       prices.push(b.h, b.l);
     }
+    const refPrice =
+      bars.length > 0 ? bars[bars.length - 1].c : probCone?.spot ?? hm?.spot ?? null;
     for (const l of dealerLevels) {
       if (bars.length === 0) prices.push(l.strike);
       else {
         const ref = bars[bars.length - 1].c;
         if (Math.abs(l.strike - ref) / Math.max(1, ref) <= 0.04) prices.push(l.strike);
+      }
+    }
+    if (showCone && probCone?.available && refPrice != null && refPrice > 0) {
+      const bands = getVisibleConeBands(probCone, eodAnchored);
+      for (const b of bands) {
+        for (const p of [b.p25, b.p75, b.p10, b.p90]) {
+          if (p != null && Number.isFinite(p) && Math.abs(p - refPrice) / refPrice <= 0.03) {
+            prices.push(p);
+          }
+        }
       }
     }
     if (activeStrike != null && Number.isFinite(activeStrike)) {
@@ -318,7 +378,7 @@ export default function SplitView({
     const hi = Math.max(...prices);
     const pad = Math.max((hi - lo) * 0.1, lo * 0.001, 0.5);
     return { yMin: lo - pad, yMax: hi + pad };
-  }, [bars, dealerLevels, activeStrike]);
+  }, [bars, dealerLevels, activeStrike, showCone, probCone, eodAnchored, hm?.spot]);
 
   const yAt = (p: number) => padT + (1 - (p - yMin) / Math.max(1e-6, yMax - yMin)) * plotH;
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => yMin + (yMax - yMin) * f);
@@ -380,6 +440,15 @@ export default function SplitView({
                 EOD {nd.eod_anchor.snapshot_date ?? "—"}
               </span>
             )}
+            <button
+              type="button"
+              className={`sv-cone-btn${showCone ? " is-active" : ""}`}
+              aria-pressed={showCone}
+              onClick={toggleCone}
+              title="Toggle forward implied probability cone (+30m / +1h / To Close)"
+            >
+              Cone
+            </button>
             <div className="sv-tfs" role="group" aria-label="Candle timeframe">
               {TFS.map((t) => (
                 <button
@@ -434,8 +503,17 @@ export default function SplitView({
               onMouseLeave={() => {
                 setHoverBarIdx(null);
                 setHoverStrike(null);
+                setConeHoverKey(null);
+                setConeHoverInfo(null);
               }}
             >
+              {showCone && (
+                <defs>
+                  <clipPath id={coneClipId}>
+                    <rect x={padL + plotW} y={padT} width={coneW} height={plotH} />
+                  </clipPath>
+                </defs>
+              )}
               {yTicks.map((p) => {
                 const y = yAt(p);
                 return (
@@ -519,6 +597,27 @@ export default function SplitView({
                 );
               })}
 
+              {/* Forward Implied Probability Cone (same SVG, shared yAt scale) */}
+              {showCone && coneW > 0 && (
+                <ProbConeLayer
+                  cone={probCone}
+                  eodAnchored={eodAnchored}
+                  x0={padL + plotW}
+                  coneW={coneW}
+                  padT={padT}
+                  plotH={plotH}
+                  yAt={yAt}
+                  fallbackSpot={latestBar?.c ?? hm?.spot ?? null}
+                  fut={fut}
+                  clipId={coneClipId}
+                  hoverKey={coneHoverKey}
+                  onHover={(key, info) => {
+                    setConeHoverKey(key);
+                    setConeHoverInfo(info);
+                  }}
+                />
+              )}
+
               {/* Linked Matrix Strike Line (when hovering/pinning any strike from left) */}
               {activeStrike != null && activeStrike >= yMin && activeStrike <= yMax && (
                 <g pointerEvents="none">
@@ -546,6 +645,7 @@ export default function SplitView({
               )}
             </svg>
           )}
+          {showCone && <ProbConeTooltip info={coneHoverInfo} fut={fut} containerW={W} />}
           </div>
         </div>
 
