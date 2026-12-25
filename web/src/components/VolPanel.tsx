@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../api/client";
+import { api, apiKeys } from "../api/client";
 import type { VolSkewPoint, VolSurfacePoint, VolSurfaceView } from "../api/types";
 import { useAsync, useMeasure } from "../lib/hooks";
 import { DarkTip } from "./ui";
@@ -237,6 +237,7 @@ export default function VolPanel({
     () => api.volSurface(ticker),
     [ticker, refreshKey],
     !useShared,
+    apiKeys.volSurface(ticker),
   );
   const rawData = useShared ? volSurface : res.data;
   const isLoading = useShared ? Boolean(volLoading) : res.loading;

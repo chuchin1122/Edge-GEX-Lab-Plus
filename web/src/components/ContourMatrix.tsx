@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api/client";
+import { api, apiKeys } from "../api/client";
 import type {
   ContourBaseline,
   ContourEvolution,
@@ -301,6 +301,7 @@ export default function ContourMatrix({
     () => api.contourMatrix(ticker, positions, rangePct),
     [ticker, positions, rangePct, refreshKey],
     !isMatrixControlled,
+    apiKeys.contourMatrix(ticker, positions, rangePct),
   );
   const rawMatrix = isMatrixControlled ? matrixData : res.data;
   const d =
@@ -340,6 +341,7 @@ export default function ContourMatrix({
     () => api.contourEvolution(ticker, positions, baseline, rangePct, zeroDteExpiry ?? undefined),
     [ticker, positions, baseline, rangePct, zeroDteExpiry, refreshKey],
     Boolean(metric === "gex" && zeroDteExpiry && !isEthImplied),
+    apiKeys.contourEvolution(ticker, positions, baseline, rangePct, zeroDteExpiry ?? undefined),
   );
   const evoMatched =
     metric === "gex" &&
@@ -377,6 +379,12 @@ export default function ContourMatrix({
       }),
     [ticker, activeNodeWindow, rangePct, selExpKey, refreshKey, previewEod],
     !isNdControlled,
+    apiKeys.nodeDynamics(ticker, {
+      window: activeNodeWindow,
+      rangePct,
+      expiries: selectedExpiries,
+      previewEod,
+    }),
   );
   const ndRaw = isNdControlled ? nodeDynamics : ndLocalRes.data;
   const nd =

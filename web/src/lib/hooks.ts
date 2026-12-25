@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { peekQueryCache } from "./queryCache";
 
 export interface AsyncState<T> {
   data: T | null;
@@ -10,14 +11,31 @@ export interface AsyncState<T> {
 /**
  * Fetch on dependency change. Keeps the previous data while a reload is in flight so
  * refreshes never blank the screen (no layout jump on the 60 s cycle).
+ * When an optional cacheKey is supplied, hits in the in-memory LRU cache render
+ * synchronously on the first frame (0ms tab switch); fresh hits skip the network
+ * call, while stale hits revalidate in the background without clearing data.
  */
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = true): AsyncState<T> {
-  const [data, setData] = useState<T | null>(null);
+export function useAsync<T>(
+  fn: () => Promise<T>,
+  deps: unknown[],
+  enabled = true,
+  cacheKey?: string,
+): AsyncState<T> {
+  const initialHit = enabled && cacheKey ? peekQueryCache<T>(cacheKey) : null;
+  const [data, setData] = useState<T | null>(() => (initialHit ? initialHit.data : null));
   const [error, setError] = useState<Error | null>(null);
-  const [loading, setLoading] = useState<boolean>(enabled);
+  const [loading, setLoading] = useState<boolean>(() => {
+    if (!enabled) return false;
+    if (initialHit?.fresh) return false;
+    return true;
+  });
   const [nonce, setNonce] = useState(0);
   const seq = useRef(0);
-  const settledDeps = useRef<unknown[] | null>(null);
+  const settledDeps = useRef<unknown[] | null>(initialHit?.fresh ? deps : null);
+  const settledKey = useRef<string | undefined>(initialHit ? cacheKey : undefined);
+  const lastNonce = useRef(0);
+
+  const liveHit = enabled && cacheKey ? peekQueryCache<T>(cacheKey) : null;
 
   const depsChanged =
     enabled &&
@@ -26,12 +44,29 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
       deps.some((v, i) => !Object.is(v, settledDeps.current![i])));
 
   useEffect(() => {
+    const manualReload = nonce !== lastNonce.current;
+    lastNonce.current = nonce;
+
     if (!enabled) {
       seq.current += 1;
       setLoading(false);
       setError(null);
       return;
     }
+
+    const hit = cacheKey ? peekQueryCache<T>(cacheKey) : null;
+    if (hit && !manualReload) {
+      settledKey.current = cacheKey;
+      setData(hit.data);
+      setError(null);
+      if (hit.fresh) {
+        seq.current += 1;
+        settledDeps.current = deps;
+        setLoading(false);
+        return;
+      }
+    }
+
     const id = ++seq.current;
     setLoading(true);
     setError(null);
@@ -39,12 +74,14 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
       .then((d) => {
         if (id !== seq.current) return;
         settledDeps.current = deps;
+        settledKey.current = cacheKey;
         setData(d);
         setError(null);
       })
       .catch((e: unknown) => {
         if (id !== seq.current) return;
         settledDeps.current = deps;
+        settledKey.current = cacheKey;
         setError(e instanceof Error ? e : new Error(String(e)));
       })
       .finally(() => {
@@ -54,13 +91,16 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[], enabled = tru
       seq.current += 1;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, nonce, enabled]);
+  }, [...deps, nonce, enabled, cacheKey]);
 
   const reload = useCallback(() => setNonce((n) => n + 1), []);
+  const keyMatchesState = !cacheKey || settledKey.current === cacheKey;
+  const effectiveData = liveHit ? (keyMatchesState && data !== null && !depsChanged ? data : liveHit.data) : data;
+  const effectiveLoading = depsChanged ? !(liveHit?.fresh ?? false) : (liveHit?.fresh && !keyMatchesState ? false : loading);
   return {
-    data,
+    data: effectiveData,
     error: depsChanged ? null : error,
-    loading: depsChanged ? true : loading,
+    loading: effectiveLoading,
     reload,
   };
 }

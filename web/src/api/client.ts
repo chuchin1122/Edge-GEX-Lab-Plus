@@ -25,6 +25,14 @@ import type {
   UpdateInfo,
   VolSurfaceView,
 } from "./types";
+import {
+  clearQueryCache,
+  getQueryCacheGeneration,
+  isCacheableGet,
+  setQueryCache,
+} from "../lib/queryCache";
+
+export { clearQueryCache };
 
 // VITE_MOCK=1 (npm run dev:mock) answers every call from src/mocks with synthetic data.
 export const MOCK = import.meta.env.VITE_MOCK === "1";
@@ -46,6 +54,8 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     const { mockFetch } = await import("../mocks");
     return (await mockFetch(path, init)) as T;
   }
+  const cacheable = isCacheableGet(path, init);
+  const cacheGen = cacheable ? getQueryCacheGeneration() : 0;
   let res: Response;
   try {
     res = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init });
@@ -74,7 +84,11 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     if (!json && res.status >= 500) throw new ApiError(0, OFFLINE);
     throw new ApiError(res.status, msg);
   }
-  return (await res.json()) as T;
+  const data = (await res.json()) as T;
+  if (cacheable && getQueryCacheGeneration() === cacheGen) {
+    setQueryCache(path, data);
+  }
+  return data;
 }
 
 const q = (params: Record<string, string | number | boolean | undefined>) =>
@@ -82,6 +96,37 @@ const q = (params: Record<string, string | number | boolean | undefined>) =>
     .filter(([, v]) => v !== undefined && v !== "")
     .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
     .join("&");
+
+export const apiKeys = {
+  futures: (ticker: string, o: { overridePrice?: number; overrideBasis?: number } = {}) =>
+    `/api/futures?${q({ ticker, override_price: o.overridePrice, override_basis: o.overrideBasis })}`,
+  heatmap: (ticker: string, view: HeatView, positions: HeatPositions, expiries: string[], range: number) =>
+    `/api/heatmap?${q({ ticker, view, positions, expiries: expiries.join(","), range })}`,
+  contourMatrix: (ticker: string, positions: HeatPositions = "oi", range = 5) =>
+    `/api/contour/matrix?${q({ ticker, positions, range })}`,
+  contourEvolution: (
+    ticker: string,
+    positions: HeatPositions = "oi",
+    baseline: ContourBaseline = "15m",
+    range = 5,
+    expiry?: string,
+  ) =>
+    `/api/contour/evolution?${q({ ticker, positions, baseline, range, expiry })}`,
+  volSurface: (ticker: string) => `/api/vol/surface?${q({ ticker })}`,
+  nodeDynamics: (
+    ticker: string,
+    opts: { window?: NodeWindow; rangePct?: number; expiries?: string[]; previewEod?: boolean } = {},
+  ) =>
+    `/api/nodes/dynamics?${q({
+      ticker,
+      window: opts.window ?? "5m",
+      range_pct: opts.rangePct ?? 5,
+      expiries: opts.expiries && opts.expiries.length > 0 ? opts.expiries.join(",") : undefined,
+      preview_eod: opts.previewEod ? true : undefined,
+    })}`,
+  centersTrajectory: (ticker: string, rangePct = 0.05, mode: HeatPositions = "oi") =>
+    `/api/centers/trajectory?${q({ ticker, range_pct: rangePct, mode })}`,
+};
 
 export const api = {
   health: () => http<Health>("/api/health"),
@@ -104,15 +149,15 @@ export const api = {
     http<Recap>("/api/recap/generate", { method: "POST", body: JSON.stringify({ ticker, date }), signal }),
   scorecard: (variant?: "passed") => http<Scorecard>(`/api/scorecard${variant ? `?variant=${variant}` : ""}`),
   futures: (ticker: string, o: { overridePrice?: number; overrideBasis?: number } = {}) =>
-    http<FuturesView>(`/api/futures?${q({ ticker, override_price: o.overridePrice, override_basis: o.overrideBasis })}`),
+    http<FuturesView>(apiKeys.futures(ticker, o)),
   replayDates: (ticker: string) => http<ReplayDates>(`/api/replay/dates?${q({ ticker })}`),
   tos: (ticker: string, target: "index" | "futures") => http<TosScript>(`/api/tos?${q({ ticker, target })}`),
   heatmap: (ticker: string, view: HeatView, positions: HeatPositions, expiries: string[], range: number) =>
-    http<HeatMap>(`/api/heatmap?${q({ ticker, view, positions, expiries: expiries.join(","), range })}`),
+    http<HeatMap>(apiKeys.heatmap(ticker, view, positions, expiries, range)),
   contour: (ticker: string, positions: HeatPositions = "oi") =>
     http<ContourView>(`/api/contour?${q({ ticker, positions })}`),
   contourMatrix: (ticker: string, positions: HeatPositions = "oi", range = 5) =>
-    http<ContourMatrixData>(`/api/contour/matrix?${q({ ticker, positions, range })}`),
+    http<ContourMatrixData>(apiKeys.contourMatrix(ticker, positions, range)),
   contourEvolution: (
     ticker: string,
     positions: HeatPositions = "oi",
@@ -120,21 +165,13 @@ export const api = {
     range = 5,
     expiry?: string,
   ) =>
-    http<ContourEvolution>(`/api/contour/evolution?${q({ ticker, positions, baseline, range, expiry })}`),
-  volSurface: (ticker: string) => http<VolSurfaceView>(`/api/vol/surface?${q({ ticker })}`),
+    http<ContourEvolution>(apiKeys.contourEvolution(ticker, positions, baseline, range, expiry)),
+  volSurface: (ticker: string) => http<VolSurfaceView>(apiKeys.volSurface(ticker)),
   fetchNodeDynamics: (
     ticker: string,
     opts: { window?: NodeWindow; rangePct?: number; expiries?: string[]; previewEod?: boolean } = {},
   ) =>
-    http<NodeDynamicsResponse>(
-      `/api/nodes/dynamics?${q({
-        ticker,
-        window: opts.window ?? "5m",
-        range_pct: opts.rangePct ?? 5,
-        expiries: opts.expiries && opts.expiries.length > 0 ? opts.expiries.join(",") : undefined,
-        preview_eod: opts.previewEod ? true : undefined,
-      })}`,
-    ),
+    http<NodeDynamicsResponse>(apiKeys.nodeDynamics(ticker, opts)),
   fetchCentersTrajectory: (
     ticker: string,
     rangePct = 0.05,
@@ -142,7 +179,7 @@ export const api = {
     signal?: AbortSignal,
   ) =>
     http<CentersTrajectoryResponse>(
-      `/api/centers/trajectory?${q({ ticker, range_pct: rangePct, mode })}`,
+      apiKeys.centersTrajectory(ticker, rangePct, mode),
       signal ? { signal } : undefined,
     ),
 };

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { api } from "../api/client";
+import { api, apiKeys } from "../api/client";
 import type {
   ContourMatrixData,
   ContourView,
@@ -144,6 +144,7 @@ export default function SplitView({
     () => api.heatmap(ticker, "pane", positions, selectedExpiries, rangePct),
     [ticker, positions, ek, rangePct, refreshKey],
     selectedExpiries.length > 0,
+    apiKeys.heatmap(ticker, "pane", positions, selectedExpiries, rangePct),
   );
   const contourQ = useAsync<ContourView>(
     () => api.contour(ticker, positions),
@@ -154,6 +155,7 @@ export default function SplitView({
     () => api.contourMatrix(ticker, positions, rangePct),
     [ticker, positions, rangePct, refreshKey],
     true,
+    apiKeys.contourMatrix(ticker, positions, rangePct),
   );
   const nodeDynQ = useAsync<NodeDynamicsResponse>(
     () =>
@@ -165,6 +167,12 @@ export default function SplitView({
       }),
     [ticker, nodeWindow, rangePct, ek, refreshKey, previewEod],
     true,
+    apiKeys.nodeDynamics(ticker, {
+      window: nodeWindow,
+      rangePct,
+      expiries: selectedExpiries,
+      previewEod,
+    }),
   );
 
   const hm = heatQ.data && heatQ.data.ticker === ticker ? heatQ.data : null;

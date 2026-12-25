@@ -1,6 +1,6 @@
 // Heatmap views beside the Live Map (display only): Board, Session, Profiles, Price pane. Data from /api/heatmap.
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../api/client";
+import { api, apiKeys } from "../api/client";
 import type { HeatCandle, HeatMap, HeatPositions, HeatView, VolDrift } from "../api/types";
 import { gex, nyTime, strike as fmtStrike } from "../lib/format";
 
@@ -907,7 +907,12 @@ export function HeatPanel({ ticker, view, positions, setPositions, expiries, ran
     }
   };
   const ek = expiries.join(",");
-  const res = useAsync<HeatMap>(() => api.heatmap(ticker, view, positions, expiries, rangePct), [ticker, view, positions, ek, rangePct, refreshKey], expiries.length > 0 && !(view === "board" && boardMode === "matrix"));
+  const res = useAsync<HeatMap>(
+    () => api.heatmap(ticker, view, positions, expiries, rangePct),
+    [ticker, view, positions, ek, rangePct, refreshKey],
+    expiries.length > 0 && !(view === "board" && boardMode === "matrix"),
+    apiKeys.heatmap(ticker, view, positions, expiries, rangePct),
+  );
   const d = res.data && res.data.ticker === ticker && res.data.view === view && res.data.range_pct === rangePct && res.data.positions === positions ? res.data : null;
   const bodyH = Math.max(380, height - 34);
   const s = d?.session;

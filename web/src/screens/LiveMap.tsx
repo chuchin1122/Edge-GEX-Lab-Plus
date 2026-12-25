@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { api } from "../api/client";
+import { api, apiKeys, clearQueryCache } from "../api/client";
 import type { Dex, Expiration, FuturesView, GexMap, Magnitude, NodeDynamicsResponse, SearchHit, VolDrift, VolSurfaceView } from "../api/types";
 import GexProfile, { type ProfileLevels } from "../components/GexProfile";
 import ContourCard from "../components/ContourCard";
@@ -186,6 +186,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const [paused, setPaused] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<number | null>(null);
+  const [refreshGen, setRefreshGen] = useState(0);
   const [priceView, setPriceViewState] = useState<PriceView>(readPriceView);
   const [view, setViewState] = useState<MapView>(readView);
   const [positions, setPositions] = usePositions();
@@ -232,6 +233,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   }, [map.error]);
 
   const m = map.data && map.data.ticker === ticker ? map.data : null;
+  const childRefreshKey = m?.as_of ? (refreshGen ? `${m.as_of}#${refreshGen}` : m.as_of) : null;
   const ethImplied = m?.feed.session_mode === "eth_es_implied" ? (m.feed.eth_implied ?? null) : null;
   const isEthImplied = Boolean(ethImplied);
   const refreshS = isEthImplied ? ETH_REFRESH_S : REFRESH_S;
@@ -257,8 +259,9 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const ov = overrides[FUT_INDEX[ticker] ?? ticker] ?? null;
   const futQ = useAsync<FuturesView>(
     () => api.futures(ticker, { overrideBasis: ov?.basis }),
-    [ticker, map.data, ov?.basis],
+    [ticker, childRefreshKey, ov?.basis],
     (futOn || isIdxEtf) && m !== null,
+    apiKeys.futures(ticker, { overrideBasis: ov?.basis }),
   );
   const futMatch = futQ.data && futQ.data.ticker === ticker ? futQ.data : null;
   const futData = futOn ? futMatch : null;
@@ -286,6 +289,8 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const noExpiries = expsFor !== null && expsFor.expirations.length === 0;
   const fatal: Error | null = !m ? (map.error ?? (exps.error && !expsFor ? exps.error : null)) : null;
   const retryAll = () => {
+    clearQueryCache();
+    setRefreshGen((n) => n + 1);
     exps.reload();
     map.reload();
   };
@@ -295,7 +300,11 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   useEffect(() => {
     const on = (e: Event) => {
       const t = (e as CustomEvent<string>).detail;
-      if (t === ticker || (t === "STOCKS" && !pinned.includes(ticker))) reloadMap();
+      if (t === ticker || (t === "STOCKS" && !pinned.includes(ticker))) {
+        clearQueryCache();
+        setRefreshGen((n) => n + 1);
+        reloadMap();
+      }
     };
     window.addEventListener(SOURCE_CHANGED_EVENT, on);
     return () => window.removeEventListener(SOURCE_CHANGED_EVENT, on);
@@ -328,8 +337,9 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   // Shared volatility surface payload (0 extra /chains calls) reused by SplitView cone, VolPanel, and top bar ruler.
   const volSurfaceQ = useAsync<VolSurfaceView>(
     () => api.volSurface(ticker),
-    [ticker, m?.as_of ?? null],
+    [ticker, childRefreshKey],
     m !== null,
+    apiKeys.volSurface(ticker),
   );
   const volSurface = volSurfaceQ.data && volSurfaceQ.data.ticker === ticker ? volSurfaceQ.data : null;
 
@@ -528,7 +538,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         fut={conv}
         indexEq={indexEq}
         height={chartH}
-        refreshKey={m?.as_of ?? null}
+        refreshKey={childRefreshKey}
         volDrift={m?.vol_drift ?? null}
         volSurface={volSurface}
         onNodeDynamics={setNodeDynamics}
@@ -550,7 +560,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           </div>
         }
       >
-        <CentersChart ticker={ticker} height={chartH} fut={conv} refreshKey={m?.as_of ?? null} />
+        <CentersChart ticker={ticker} height={chartH} fut={conv} refreshKey={childRefreshKey} />
       </Suspense>
     </Panel>
   ) : view === "vol" ? (
@@ -564,7 +574,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
     >
       <VolPanel
         ticker={ticker}
-        refreshKey={m?.as_of ?? null}
+        refreshKey={childRefreshKey}
         height={chartH}
         volSurface={volSurface}
         volLoading={volSurfaceQ.loading}
@@ -591,7 +601,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
         />
       }
     >
-      <HeatPanel ticker={ticker} view={view} positions={positions} setPositions={setPositions} expiries={selKey.split(",").filter(Boolean)} rangePct={candleView && range === null ? Math.max(5, autoRange) : rangePct} fitDay={range === null} fut={conv} indexEq={indexEq} height={chartH} refreshKey={m?.as_of ?? null} signedMode={signedMode} volDrift={m?.vol_drift ?? null} />
+      <HeatPanel ticker={ticker} view={view} positions={positions} setPositions={setPositions} expiries={selKey.split(",").filter(Boolean)} rangePct={candleView && range === null ? Math.max(5, autoRange) : rangePct} fitDay={range === null} fut={conv} indexEq={indexEq} height={chartH} refreshKey={childRefreshKey} signedMode={signedMode} volDrift={m?.vol_drift ?? null} />
     </Panel>
   ) : (
     <Panel
@@ -785,7 +795,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           <button type="button" className="icon-btn" onClick={() => setPaused((p) => !p)} aria-label={paused ? "Resume auto refresh" : "Pause auto refresh"} title={paused ? "Resume" : "Pause"}>
             <Icon name={paused ? "play" : "pause"} size={13} />
           </button>
-          <button type="button" className="icon-btn" onClick={() => map.reload()} aria-label="Refresh now" title="Refresh now" disabled={map.loading}>
+          <button type="button" className="icon-btn" onClick={() => { clearQueryCache(); setRefreshGen((n) => n + 1); map.reload(); }} aria-label="Refresh now" title="Refresh now" disabled={map.loading}>
             <Icon name="refresh" size={13} />
           </button>
         </div>
@@ -858,7 +868,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           <div className="side">
             {futOn && <FuturesPanel ticker={ticker} f={futData} error={futQ.error} loading={futQ.loading} ov={ov} onOverride={setOverride} />}
             <LevelsPanel m={sm} levels={levels} frozen={showFrozen} layout="grid" onExplain={() => setDrawer(true)} fut={conv} />
-            {view === "board" && <ContourCard ticker={ticker} positions={positions} refreshKey={m?.as_of ?? null} fut={conv} spot={m ? spotOf(m) : null} />}
+            {view === "board" && <ContourCard ticker={ticker} positions={positions} refreshKey={childRefreshKey} fut={conv} spot={m ? spotOf(m) : null} />}
             {m && m.vol_drift !== undefined && <VolDriftCard m={m} onExplain={() => setDrawer(true)} />}
             <ExpiryPanel m={sm} exps={expList} />
             {m && m.warnings.length > 0 && (

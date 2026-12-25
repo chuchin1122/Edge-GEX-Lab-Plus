@@ -10,7 +10,8 @@ import {
   type MouseEventParams,
   type UTCTimestamp,
 } from "lightweight-charts";
-import { api } from "../api/client";
+import { api, apiKeys } from "../api/client";
+import { peekQueryCache } from "../lib/queryCache";
 import type {
   CentersPoint,
   CentersTrajectoryResponse,
@@ -140,13 +141,15 @@ export default function CentersChart({
   const [rangePct, setRangePct] = useState<number>(0.05);
   const [showBands, setShowBands] = useState<boolean>(false);
   const [showOw, setShowOw] = useState<boolean>(true);
+  const initialCacheKey = apiKeys.centersTrajectory(ticker, 0.05, mode);
+  const initialHit = peekQueryCache<CentersTrajectoryResponse>(initialCacheKey);
   const [data, setData] = useState<{
     ticker: string;
     rangePct: number;
     mode: HeatPositions;
     res: CentersTrajectoryResponse;
-  } | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  } | null>(() => (initialHit ? { ticker, rangePct: 0.05, mode, res: initialHit.data } : null));
+  const [loading, setLoading] = useState<boolean>(() => !(initialHit?.fresh ?? false));
   const [error, setError] = useState<string | null>(null);
   const [hoverTime, setHoverTime] = useState<number | null>(null);
 
@@ -164,8 +167,19 @@ export default function CentersChart({
   const priceLinesRef = useRef<IPriceLine[]>([]);
   const fitKeyRef = useRef<string>("");
 
-  // Fetch trajectory with AbortController cleanup on ticker/range/mode/refresh changes.
+  // Fetch trajectory with AbortController cleanup and synchronous SWR cache hits.
+  const cacheKey = apiKeys.centersTrajectory(ticker, rangePct, mode);
+  const liveHit = peekQueryCache<CentersTrajectoryResponse>(cacheKey);
   useEffect(() => {
+    const hit = peekQueryCache<CentersTrajectoryResponse>(cacheKey);
+    if (hit) {
+      setData({ ticker, rangePct, mode, res: hit.data });
+      setError(null);
+      if (hit.fresh) {
+        setLoading(false);
+        return;
+      }
+    }
     const controller = new AbortController();
     let active = true;
     setLoading(true);
@@ -186,16 +200,17 @@ export default function CentersChart({
       active = false;
       controller.abort();
     };
-  }, [ticker, rangePct, mode, refreshKey]);
+  }, [ticker, rangePct, mode, refreshKey, cacheKey]);
 
   const matchedData = useMemo(() => {
-    if (!data) return null;
-    if (data.ticker !== ticker) return null;
-    if (Math.abs(data.rangePct - rangePct) >= 1e-9) return null;
-    if (data.mode !== mode) return null;
-    if (data.res.ticker !== ticker) return null;
-    return data.res;
-  }, [data, ticker, rangePct, mode]);
+    if (data && data.ticker === ticker && Math.abs(data.rangePct - rangePct) < 1e-9 && data.mode === mode && data.res.ticker === ticker) {
+      return data.res;
+    }
+    if (liveHit && liveHit.data.ticker === ticker) {
+      return liveHit.data;
+    }
+    return null;
+  }, [data, liveHit, ticker, rangePct, mode]);
 
   const points = useMemo(() => (matchedData ? matchedData.points : []), [matchedData]);
   const pointByChartTime = useMemo(() => {
