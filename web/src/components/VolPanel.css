@@ -5,7 +5,7 @@
 @media (min-width: 1181px) {
   .vp-sticky-panel {
     position: sticky;
-    top: 12px;
+    top: calc(var(--topbar) + 12px);
   }
 }
 
@@ -15,7 +15,7 @@
   gap: 10px;
   padding: 12px;
   color: var(--text, #e8ecf4);
-  height: clamp(560px, calc(100vh - 185px), 920px);
+  height: clamp(560px, calc(100vh - var(--topbar) - 131px), 920px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(160, 170, 195, 0.28) transparent;

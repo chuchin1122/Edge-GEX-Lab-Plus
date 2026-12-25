@@ -317,3 +317,75 @@ def test_rv20_disk_cache_concurrent_atomic_write(monkeypatch, tmp_path: Path) ->
     saved = json.loads(cache_file.read_text(encoding="utf-8"))
     assert "SPX:2026-12-22" in saved
     assert "SPY:2026-12-22" in saved
+
+
+def test_rv20_disk_cache_ignores_non_dict_and_bad_ts(monkeypatch, tmp_path: Path) -> None:
+    import json
+
+    cache_file = tmp_path / "rv20_cache.json"
+    monkeypatch.setattr(vol_surface, "_RV_CACHE_FILE", cache_file)
+    monkeypatch.setenv("GEXLAB_DEMO", "0")
+    closes = [100.0 * (1.01 if i % 2 == 0 else 0.99) for i in range(25)]
+    monkeypatch.setattr(vol_surface, "_fetch_daily_closes_default", lambda sym, d: (closes, "mock"))
+    day = date(2026, 12, 22)
+
+    for payload in ("[]", "null", json.dumps({"SPX:2026-12-22": {"_ts": None, "rv20_pct": 99.0}}), json.dumps({"SPX:2026-12-22": {"_ts": True, "rv20_pct": 99.0}})):
+        with vol_surface._RV_LOCK:
+            vol_surface._RV_MEM.clear()
+        cache_file.write_text(payload, encoding="utf-8")
+        res = vol_surface.get_rv20("SPX", day, clock=lambda: 1000.0)
+        assert res["available"] is True
+        assert res["source"] == "mock"
+        assert res["rv20_pct"] != 99.0
+
+
+def test_vol_archive_wal_readonly_and_finite_guards(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "vol_history.db"
+    # Non-finite and boolean values must be rejected before DB creation.
+    assert vol_archive.record_daily("SPX", date(2026, 12, 1), float("nan"), db_path=db) is False
+    assert vol_archive.record_daily("SPX", date(2026, 12, 1), float("inf"), db_path=db) is False
+    assert vol_archive.record_daily("SPX", date(2026, 12, 1), float("-inf"), db_path=db) is False
+    assert vol_archive.record_daily("SPX", date(2026, 12, 1), True, db_path=db) is False
+    assert not db.exists()
+
+    # Empty DB file without vol_daily table: read-only iv_rank_stats must not run DDL.
+    sqlite3.connect(str(db)).close()
+    empty_stats = vol_archive.iv_rank_stats("SPX", 20.0, db_path=db, min_samples=1)
+    assert empty_stats["available"] is False
+    assert empty_stats["samples"] == 0
+    conn_check = sqlite3.connect(str(db))
+    try:
+        tables = conn_check.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        assert tables == []
+    finally:
+        conn_check.close()
+
+    # Seed valid rows and confirm WAL mode.
+    for i in range(5):
+        assert vol_archive.record_daily(
+            "SPX",
+            date(2026, 12, 1) + timedelta(days=i),
+            15.0 + i,
+            spot=float("nan"),
+            rv20=float("inf"),
+            db_path=db,
+        ) is True
+    conn_wal = sqlite3.connect(str(db))
+    try:
+        mode = conn_wal.execute("PRAGMA journal_mode").fetchone()[0]
+        assert str(mode).lower() == "wal"
+        row = conn_wal.execute("SELECT spot, rv20 FROM vol_daily LIMIT 1").fetchone()
+        assert row == (None, None)
+    finally:
+        conn_wal.close()
+
+    # NaN / Inf current_iv must never clamp to 100.0.
+    for bad_iv in (float("nan"), float("inf"), float("-inf"), 0.0, -5.0):
+        st = vol_archive.iv_rank_stats("SPX", bad_iv, db_path=db, min_samples=3)
+        assert st["available"] is False
+        assert st["iv_rank"] is None
+    good = vol_archive.iv_rank_stats("SPX", 17.0, db_path=db, min_samples=3)
+    assert good["available"] is True
+    assert good["iv_rank"] == 50.0

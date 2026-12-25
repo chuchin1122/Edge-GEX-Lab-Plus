@@ -56,6 +56,7 @@ export default function AlertGuard({
   const [history, setHistory] = useState<GuardEvent[]>([]);
   const [unread, setUnread] = useState(0);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const toastsRef = useRef<ToastItem[]>([]);
   const [suppression, setSuppression] = useState<SuppressionStatus>({
     suppressed: true,
     code: "no_data",
@@ -92,29 +93,34 @@ export default function AlertGuard({
     setHistory((cur) => [...[...events].reverse(), ...cur].slice(0, MAX_HISTORY));
     if (!openRef.current) setUnread((u) => Math.min(99, u + events.length));
 
-    setToasts((cur) => {
-      const added = events.map((event) => ({ id: event.id, event }));
-      const next = [...added, ...cur];
-      while (next.length > MAX_TOASTS) {
-        const dropped = next.pop();
-        if (dropped) {
-          const t = timersRef.current.get(dropped.id);
-          if (t !== undefined) {
-            window.clearTimeout(t);
-            timersRef.current.delete(dropped.id);
-          }
-        }
+    const added = events.map((event) => ({ id: event.id, event }));
+    const addedIds = new Set(added.map((x) => x.id));
+    const next = [...added, ...toastsRef.current.filter((x) => !addedIds.has(x.id))];
+    const dropped: ToastItem[] = [];
+    while (next.length > MAX_TOASTS) {
+      const removed = next.pop();
+      if (removed) dropped.push(removed);
+    }
+    toastsRef.current = next;
+    for (const d of dropped) {
+      const t = timersRef.current.get(d.id);
+      if (t !== undefined) {
+        window.clearTimeout(t);
+        timersRef.current.delete(d.id);
       }
-      for (const item of added) {
-        if (!next.some((x) => x.id === item.id)) continue;
-        const timer = window.setTimeout(() => {
-          timersRef.current.delete(item.id);
-          setToasts((prev) => prev.filter((x) => x.id !== item.id));
-        }, TOAST_TTL_MS);
-        timersRef.current.set(item.id, timer);
-      }
-      return next;
-    });
+    }
+    for (const item of added) {
+      if (!next.some((x) => x.id === item.id)) continue;
+      const prevTimer = timersRef.current.get(item.id);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      const timer = window.setTimeout(() => {
+        timersRef.current.delete(item.id);
+        toastsRef.current = toastsRef.current.filter((x) => x.id !== item.id);
+        setToasts(toastsRef.current);
+      }, TOAST_TTL_MS);
+      timersRef.current.set(item.id, timer);
+    }
+    setToasts(next);
 
     if (curSettings.speak && canSpeak()) {
       for (const ev of events) {
@@ -130,7 +136,8 @@ export default function AlertGuard({
       window.clearTimeout(t);
       timersRef.current.delete(id);
     }
-    setToasts((cur) => cur.filter((x) => x.id !== id));
+    toastsRef.current = toastsRef.current.filter((x) => x.id !== id);
+    setToasts(toastsRef.current);
   };
 
   // Cleanup toast timers on unmount.
@@ -169,9 +176,17 @@ export default function AlertGuard({
     const evalKey = [
       resetKey,
       matchedMap?.as_of ?? "none",
+      matchedMap?.feed?.stale ? "stale" : "fresh",
+      matchedMap?.feed?.market_open ? "open" : "closed",
+      matchedMap?.feed?.session_mode ?? "no-sm",
+      matchedMap?.quotes?.usable === false ? "q-bad" : "q-ok",
       matchedNd?.as_of ?? "no-nd",
       matchedNd?.window ?? "no-w",
+      matchedNd?.velocity_available ? "vel-ok" : "vel-na",
+      matchedNd?.velocity_reason ?? "no-vr",
       matchedNd?.eod_anchor?.active ? "eod" : "live",
+      matchedVol?.sigma_today?.available ? "sig-ok" : "sig-na",
+      matchedVol?.sigma_today?.eth ? "sig-eth" : "sig-rth",
       matchedVol?.sigma_today?.move_sigma ?? "no-sig",
       settings.preset,
       settings.demoBypassGate ? "bypass" : "strict",

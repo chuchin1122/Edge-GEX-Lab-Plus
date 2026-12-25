@@ -236,8 +236,8 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
   const isEthImplied = Boolean(ethImplied);
   const refreshS = isEthImplied ? ETH_REFRESH_S : REFRESH_S;
 
-  // auto refresh with countdown
-  const now = useNow(true, 250);
+  // auto refresh with countdown (1 Hz while active; stops when paused or before first fetch)
+  const now = useNow(!paused && fetchedAt !== null, 1000);
   const elapsed = fetchedAt ? (now - fetchedAt) / 1000 : 0;
   const remaining = Math.max(0, Math.ceil(refreshS - elapsed));
   const reloadRef = useRef(map.reload);
@@ -433,7 +433,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
       ),
       progress: paused || !fetchedAt ? null : Math.min(1, elapsed / refreshS),
     },
-    [m, feedState, ethTip, sigmaToday, sigmaTip, sigmaColor, refreshS, map.error, fatal, paused, fetchedAt, Math.floor(elapsed * 4)],
+    [m, feedState, ethTip, sigmaToday, sigmaTip, sigmaColor, refreshS, map.error, fatal, paused, fetchedAt, Math.floor(elapsed)],
   );
 
   const chooseTicker = useCallback(
@@ -909,7 +909,7 @@ function Countdown({ remaining, paused, frac, loading }: { remaining: number; pa
           strokeDasharray={`${c} ${c}`}
           strokeDashoffset={c * frac}
           transform="rotate(-90 10 10)"
-          style={{ transition: "stroke-dashoffset .25s linear" }}
+          style={{ transition: "stroke-dashoffset 1s linear" }}
         />
       </svg>
       <span aria-live="off">

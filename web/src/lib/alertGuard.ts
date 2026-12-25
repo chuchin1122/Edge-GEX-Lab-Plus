@@ -534,11 +534,12 @@ function extractNdVelocity(
   for (const row of nd.rows) {
     if (row.pct_of_king < minKingPct) continue;
     const role = row.roles.find((r) => keyRoles.has(r));
-    if (!role || row.delta_pct_abs === null || !Number.isFinite(row.delta_pct_abs)) continue;
+    const isFlip = row.trend === "flip";
+    if (!role || (!isFlip && (row.delta_pct_abs === null || !Number.isFinite(row.delta_pct_abs)))) continue;
     out.push({
       role,
       strike: row.strike,
-      deltaPct: row.delta_pct_abs,
+      deltaPct: row.delta_pct_abs !== null && Number.isFinite(row.delta_pct_abs) ? row.delta_pct_abs : 0,
       trend: row.trend,
       windowLabel: nd.window,
       source: "nd",
@@ -639,19 +640,49 @@ export function stepGuard(st: GuardState, sample: GuardSample): GuardStepResult 
     }
   }
 
-  // 2. Velocity surge / decay
+  // 2. Velocity flip / surge / decay
   for (const v of velReadings) {
     const absD = Math.abs(v.deltaPct);
+    const flipKey = trackKey(sample.ticker, "velocity", v.role, "flip");
     const surgeKey = trackKey(sample.ticker, "velocity", v.role, "surge");
     const decayKey = trackKey(sample.ticker, "velocity", v.role, "decay");
+    const flipTr = getTrack(st, flipKey);
     const surgeTr = getTrack(st, surgeKey);
     const decayTr = getTrack(st, decayKey);
 
     if (first) {
+      flipTr.armed = v.trend !== "flip";
       surgeTr.armed = !(v.deltaPct >= th.velTriggerPct && v.trend !== "flat");
       decayTr.armed = !(v.deltaPct <= -th.velTriggerPct && v.trend !== "flat");
       continue;
     }
+
+    if (v.trend === "flip") {
+      if (flipTr.armed && canEmit && sample.t - flipTr.lastFiredAt >= th.velCooldownMs) {
+        events.push({
+          id: `${sample.t}-${flipKey}`,
+          key: flipKey,
+          ruleId: "velocity",
+          severity: v.role === "KING" ? "warn" : "info",
+          t: sample.t,
+          ticker: sample.ticker,
+          roleOrLevel: v.role,
+          dir: "flip",
+          price: v.strike,
+          spot: sample.spot,
+          metricValue: v.deltaPct,
+          windowLabel: v.windowLabel,
+          source: v.source,
+        });
+        flipTr.lastFiredAt = sample.t;
+        flipTr.armed = false;
+      } else if (!canEmit) {
+        flipTr.armed = false;
+      }
+      continue;
+    }
+
+    flipTr.armed = true;
 
     if (v.trend === "flat" || absD < th.velRearmPct) {
       surgeTr.armed = true;
@@ -819,13 +850,18 @@ export function formatGuardEvent(
     const sign = ev.metricValue !== null && ev.metricValue > 0 ? "+" : "";
     const dTxt = ev.metricValue !== null ? `${sign}${ev.metricValue.toFixed(1)}%` : "n/a";
     const pTxt = ev.price !== null ? fmtPrice(ev.price) : "n/a";
-    const verb = ev.dir === "surge" ? "surging" : "fading";
+    const isFlip = ev.dir === "flip";
+    const verb = isFlip ? "flipped" : ev.dir === "surge" ? "surging" : "fading";
     const srcTag = ev.source === "cache" ? "local cache" : ev.source === "demo" ? "simulated" : "ND";
     return {
-      badge: ev.dir === "surge" ? "VEL+" : "VEL-",
-      title: `${simPrefix}${displaySymbol} ${ev.roleOrLevel} ${verb} (${dTxt})`,
+      badge: isFlip ? "FLIP" : ev.dir === "surge" ? "VEL+" : "VEL-",
+      title: isFlip
+        ? `${simPrefix}${displaySymbol} ${ev.roleOrLevel} flipped (${dTxt})`
+        : `${simPrefix}${displaySymbol} ${ev.roleOrLevel} ${verb} (${dTxt})`,
       detail: `Strike ${pTxt} | d${win} via ${srcTag}`,
-      speech: `${sp} ${ev.roleOrLevel} at ${pTxt} is ${verb} ${dTxt} over ${win}.`,
+      speech: isFlip
+        ? `${sp} ${ev.roleOrLevel} at ${pTxt} flipped sign over ${win}.`
+        : `${sp} ${ev.roleOrLevel} at ${pTxt} is ${verb} ${dTxt} over ${win}.`,
     };
   }
 

@@ -577,8 +577,14 @@ def _backfill_from_heatmap(
         added = True
 
     ordered = _sorted_dedup_points(list(by_t.values()))
-    if added and is_default and ordered:
-        sym = ticker.upper()
+    sym = ticker.upper()
+    allow = replay_archive.allowed_tickers()
+    can_persist = (
+        not config.is_demo()
+        and replay_archive.enabled()
+        and (allow is None or sym in allow)
+    )
+    if added and is_default and ordered and can_persist:
         day_iso = day.isoformat()
         key = (sym, day_iso)
         root = replay_archive.REPLAY_DIR if base_dir is None else base_dir
@@ -743,6 +749,25 @@ def build_trajectory(
     is_eth = getattr(chain, "session_mode", None) == "eth_es_implied" and getattr(chain, "eth_implied", None) is not None
     session_mode = "eth_es_implied" if is_eth else ("rth" if market_open else ("pre_market" if before_open else "closed"))
     live_spot = float(chain.spot.price)
+    if not math.isfinite(live_spot) or live_spot <= 0:
+        ow_by_w = _empty_opening_windows()
+        return {
+            "available": False,
+            "ticker": sym,
+            "day": today.isoformat(),
+            "as_of": iso_z(chain.as_of),
+            "session_mode": session_mode,
+            "status": "unavailable",
+            "source": "invalid_spot",
+            "frozen": session_mode != "rth",
+            "range_pct": float(range_pct),
+            "mode": mode,
+            "weight": weight,
+            "live_spot": None,
+            "opening_window": ow_by_w[weight],
+            "opening_windows": ow_by_w,
+            "points": [],
+        }
     is_default = abs(float(range_pct) - DEFAULT_RANGE_PCT) < 1e-9 and mode == DEFAULT_MODE
 
     if session_mode == "rth":

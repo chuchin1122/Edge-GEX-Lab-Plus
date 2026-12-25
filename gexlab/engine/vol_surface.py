@@ -151,10 +151,17 @@ def compute_rv20_from_closes(closes: list[float], window: int = 20) -> float | N
     return round(rv, 2) if math.isfinite(rv) else None
 
 
+def _is_valid_rv_ts(val: object) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(val)
+
+
 def _read_rv_disk() -> dict:
     try:
         if _RV_CACHE_FILE.exists():
-            return json.loads(_RV_CACHE_FILE.read_text(encoding="utf-8"))
+            raw = json.loads(_RV_CACHE_FILE.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return raw
+            log.warning("rv20 cache root is not a JSON object (%s); ignoring", type(raw).__name__)
     except Exception:  # noqa: BLE001
         pass
     return {}
@@ -261,7 +268,7 @@ def get_rv20(
     now_s = clock()
     with _RV_LOCK:
         mem = _RV_MEM.get(cache_key)
-        if mem and (now_s - mem.get("_ts", 0.0)) < _RV_TTL_S:
+        if mem and _is_valid_rv_ts(mem.get("_ts")) and (now_s - mem["_ts"]) < _RV_TTL_S:
             return {
                 **{k: v for k, v in mem.items() if k != "_ts"},
                 "prev_close": mem.get("prev_close"),
@@ -270,7 +277,11 @@ def get_rv20(
         if fetch_closes is None:
             disk = _read_rv_disk()
             entry = disk.get(f"{sym}:{day_key}")
-            if isinstance(entry, dict) and (now_s - entry.get("_ts", 0.0)) < _RV_TTL_S:
+            if (
+                isinstance(entry, dict)
+                and _is_valid_rv_ts(entry.get("_ts"))
+                and (now_s - entry["_ts"]) < _RV_TTL_S
+            ):
                 _RV_MEM[cache_key] = entry
                 # Backward compatible with older cache entries lacking prev_close.
                 return {

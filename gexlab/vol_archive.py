@@ -7,6 +7,7 @@ so the Volatility panel can degrade gracefully.
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 import threading
 from datetime import date, datetime, timezone
@@ -37,9 +38,31 @@ CREATE TABLE IF NOT EXISTS vol_daily (
 """
 
 
-def _connect(db_path: Path) -> sqlite3.Connection:
+_BUSY_TIMEOUT_S = 15.0
+
+
+def _is_pos_finite(value: object) -> bool:
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+        and float(value) > 0.0
+    )
+
+
+def _finite_or_none(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value):
+        return float(value)
+    return None
+
+
+def _connect(db_path: Path, *, readonly: bool = False) -> sqlite3.Connection:
+    if readonly:
+        uri = f"{db_path.resolve().as_uri()}?mode=ro"
+        return sqlite3.connect(uri, uri=True, timeout=_BUSY_TIMEOUT_S)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(db_path), timeout=5.0)
+    conn = sqlite3.connect(str(db_path), timeout=_BUSY_TIMEOUT_S)
+    conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(_SCHEMA)
     return conn
 
@@ -58,15 +81,18 @@ def record_daily(
     """Upsert one daily ATM IV snapshot row (``atm_iv`` in percent, e.g. 16.4)."""
     if db_path is None and config.is_demo():
         return False
-    if atm_iv is None or atm_iv <= 0:
+    if not _is_pos_finite(atm_iv):
         return False
+    dte_val = _finite_or_none(dte_days)
+    spot_val = _finite_or_none(spot)
+    rv20_val = _finite_or_none(rv20)
     day_str = session_date.isoformat() if isinstance(session_date, date) else str(session_date)
     sym = ticker.upper()
     path = VOL_DB_DEFAULT if db_path is None else db_path
     now_iso = datetime.now(timezone.utc).isoformat()
     try:
         with _LOCK:
-            conn = _connect(path)
+            conn = _connect(path, readonly=False)
             try:
                 conn.execute(
                     """
@@ -80,7 +106,7 @@ def record_daily(
                         rv20 = COALESCE(excluded.rv20, vol_daily.rv20),
                         recorded_at = excluded.recorded_at
                     """,
-                    (sym, day_str, float(atm_iv), dte_days, expiry, spot, rv20, now_iso),
+                    (sym, day_str, float(atm_iv), dte_val, expiry, spot_val, rv20_val, now_iso),
                 )
                 conn.commit()
             finally:
@@ -110,7 +136,7 @@ def iv_rank_stats(
     if path.exists():
         try:
             with _LOCK:
-                conn = _connect(path)
+                conn = _connect(path, readonly=True)
                 try:
                     rows = conn.execute(
                         """
@@ -123,13 +149,19 @@ def iv_rank_stats(
                     ).fetchall()
                 finally:
                     conn.close()
-            history = [float(r[0]) for r in rows if r[0] is not None and r[0] > 0]
+            history = [float(r[0]) for r in rows if _is_pos_finite(r[0])]
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc).lower():
+                history = []
+            else:
+                log.warning("vol_archive read failed for %s: %s", sym, exc)
+                history = []
         except Exception as exc:  # noqa: BLE001
             log.warning("vol_archive read failed for %s: %s", sym, exc)
             history = []
 
     n = len(history)
-    if n < min_samples or current_iv is None or current_iv <= 0:
+    if n < min_samples or not _is_pos_finite(current_iv):
         return {
             "available": False,
             "samples": n,
@@ -142,13 +174,14 @@ def iv_rank_stats(
             "label": f"Insufficient history ({n}/{window}d)",
         }
 
+    cur_iv = float(current_iv)
     lo = min(history)
     hi = max(history)
     if hi - lo <= 1e-9:
         rank = 50.0
     else:
-        rank = max(0.0, min(100.0, (current_iv - lo) / (hi - lo) * 100.0))
-    pct = sum(1 for v in history if v <= current_iv) / n * 100.0
+        rank = max(0.0, min(100.0, (cur_iv - lo) / (hi - lo) * 100.0))
+    pct = sum(1 for v in history if v <= cur_iv) / n * 100.0
     return {
         "available": True,
         "samples": n,

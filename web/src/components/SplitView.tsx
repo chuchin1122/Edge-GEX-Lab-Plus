@@ -169,8 +169,20 @@ export default function SplitView({
 
   const hm = heatQ.data && heatQ.data.ticker === ticker ? heatQ.data : null;
   const ct = contourQ.data && contourQ.data.ticker === ticker ? contourQ.data : null;
-  const mx = matrixQ.data && matrixQ.data.ticker === ticker ? matrixQ.data : null;
-  const nd = nodeDynQ.data && nodeDynQ.data.ticker === ticker ? nodeDynQ.data : null;
+  const mx =
+    matrixQ.data &&
+    matrixQ.data.ticker === ticker &&
+    matrixQ.data.positions === positions &&
+    matrixQ.data.range_pct !== undefined &&
+    Math.abs(matrixQ.data.range_pct - rangePct) < 1e-9
+      ? matrixQ.data
+      : null;
+  const nd =
+    nodeDynQ.data &&
+    nodeDynQ.data.ticker === ticker &&
+    nodeDynQ.data.window === nodeWindow
+      ? nodeDynQ.data
+      : null;
 
   useEffect(() => {
     onNodeDynamics?.(nd);

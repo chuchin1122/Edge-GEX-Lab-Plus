@@ -49,7 +49,14 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
     res = await fetch(path, { headers: { Accept: "application/json", "Content-Type": "application/json" }, ...init });
-  } catch {
+  } catch (err) {
+    if (
+      init?.signal?.aborted ||
+      (err instanceof DOMException && err.name === "AbortError") ||
+      (typeof err === "object" && err !== null && "name" in err && (err as { name?: string }).name === "AbortError")
+    ) {
+      throw err;
+    }
     throw new ApiError(0, OFFLINE);
   }
   if (!res.ok) {

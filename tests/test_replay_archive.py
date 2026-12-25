@@ -207,3 +207,68 @@ def test_prune_keeps_only_newest_max_days(tmp_path: Path) -> None:
     remaining = sorted(p.name for p in tmp_path.iterdir() if p.is_dir())
     assert remaining == days[5:] + ["notes"]
     assert keep_other.exists()
+
+
+def test_archive_column_monotonic_early_close_and_non_finite(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("GEXLAB_DEMO", "0")
+    monkeypatch.setenv("REPLAY_TICKERS", "SPX")
+    replay_archive.reset_prune_cache()
+    replay_archive.reset_ring_cache()
+    day = date(2026, 12, 24)
+
+    # Reject non-finite spot or at_s.
+    bad_spot = _make_col(datetime(2026, 12, 24, 17, 50, tzinfo=UTC), spot=float("nan"))
+    assert replay_archive.archive_column("SPX", day, bad_spot, base_dir=tmp_path) is False
+    bad_inf = _make_col(datetime(2026, 12, 24, 17, 50, tzinfo=UTC), spot=float("inf"))
+    assert replay_archive.archive_column("SPX", day, bad_inf, base_dir=tmp_path) is False
+    assert replay_archive.load_latest_eod("SPX", base_dir=tmp_path) is None
+
+    # Early close (13:00 ET = 780): 12:50 ET (770) marks is_final_close=True.
+    newer = _make_col(datetime(2026, 12, 24, 17, 50, tzinfo=UTC), spot=5900.0)
+    older = _make_col(datetime(2026, 12, 24, 17, 40, tzinfo=UTC), spot=5880.0)
+    assert replay_archive.archive_column("SPX", day, newer, base_dir=tmp_path, close_et_min=780) is True
+    assert replay_archive.archive_column("SPX", day, older, base_dir=tmp_path, close_et_min=780) is True
+
+    loaded = replay_archive.load_latest_eod("SPX", base_dir=tmp_path)
+    assert loaded is not None
+    assert loaded["spot"] == 5900.0
+    assert loaded["is_final_close"] is True
+
+    # Corrupted eod.npz with NaN/Inf spot or at_s must be skipped by load_latest_eod.
+    target = tmp_path / day.isoformat() / "t_SPX" / "eod.npz"
+    np.savez_compressed(
+        target,
+        v=2,
+        day=day.isoformat(),
+        t=newer.t.timestamp(),
+        t_et_min=770,
+        spot=float("inf"),
+        at_s=newer.at_s,
+        is_final_close=True,
+        expiries=np.array(newer.book.expiries, dtype="U10"),
+        K=newer.book.K,
+        iv=newer.book.iv,
+        sign=newer.book.sign,
+        oi=newer.book.oi,
+        vol=newer.book.vol,
+        settle_s=newer.book.settle_s,
+        exp=newer.book.exp,
+    )
+    assert replay_archive.load_latest_eod("SPX", base_dir=tmp_path) is None
+
+
+def test_prune_retries_after_oserror(tmp_path: Path) -> None:
+    replay_archive.reset_prune_cache()
+    days = ["2026-11-01", "2026-11-02", "2026-11-03"]
+    for d in days:
+        (tmp_path / d / "t_SPX").mkdir(parents=True)
+
+    day = date(2026, 11, 3)
+    with patch.object(replay_archive.shutil, "rmtree", side_effect=OSError("locked")):
+        removed_fail = replay_archive.prune(base_dir=tmp_path, day=day, max_days=2)
+    assert removed_fail == []
+    assert (tmp_path / "2026-11-01").exists()
+
+    removed_ok = replay_archive.prune(base_dir=tmp_path, day=day, max_days=2)
+    assert len(removed_ok) == 1
+    assert not (tmp_path / "2026-11-01").exists()

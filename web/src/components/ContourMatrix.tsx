@@ -307,7 +307,8 @@ export default function ContourMatrix({
     rawMatrix &&
     rawMatrix.ticker === ticker &&
     rawMatrix.positions === positions &&
-    rawMatrix.range_pct === rangePct
+    rawMatrix.range_pct !== undefined &&
+    Math.abs(rawMatrix.range_pct - rangePct) < 1e-9
       ? rawMatrix
       : null;
   const matrixIsLoading = isMatrixControlled ? Boolean(matrixLoading) : res.loading;
@@ -378,7 +379,12 @@ export default function ContourMatrix({
     !isNdControlled,
   );
   const ndRaw = isNdControlled ? nodeDynamics : ndLocalRes.data;
-  const nd = ndRaw && ndRaw.ticker === ticker ? ndRaw : null;
+  const nd =
+    ndRaw &&
+    ndRaw.ticker === ticker &&
+    ndRaw.window === activeNodeWindow
+      ? ndRaw
+      : null;
   const ndLoading = isNdControlled ? Boolean(nodeDynamicsLoading) : ndLocalRes.loading;
   const ndByStrike = useMemo(() => {
     const map = new Map<number, NodeDynamicsRow>();

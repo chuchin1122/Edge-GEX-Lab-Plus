@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import io
 import logging
+import math
 import os
 import re
 import shutil
@@ -39,9 +40,22 @@ _FINAL_CLOSE_ET_MIN = 15 * 60 + 50  # 950 -> 15:50 ET
 RING_WINDOW_MIN = 65
 _MAX_RING_BUCKETS = 32
 
+_PRUNE_LOCK = threading.Lock()
 _PRUNED: set[tuple[str, str, int]] = set()
 _RING_LOCK = threading.Lock()
 _RING: "OrderedDict[tuple[str, str], dict[datetime, Any]]" = OrderedDict()
+_EOD_LOCKS_GUARD = threading.Lock()
+_EOD_LOCKS: dict[tuple[str, str, str], threading.Lock] = {}
+_EOD_LAST_T: dict[tuple[str, str, str], datetime] = {}
+
+
+def _eod_lock(key: tuple[str, str, str]) -> threading.Lock:
+    with _EOD_LOCKS_GUARD:
+        lk = _EOD_LOCKS.get(key)
+        if lk is None:
+            lk = threading.Lock()
+            _EOD_LOCKS[key] = lk
+        return lk
 
 REPLAY_DIR: Path = config.ROOT / "data" / "replay"
 
@@ -131,6 +145,8 @@ def get_live_ring(ticker: str, day: date) -> list[Any]:
 def reset_ring_cache() -> None:
     with _RING_LOCK:
         _RING.clear()
+    with _EOD_LOCKS_GUARD:
+        _EOD_LAST_T.clear()
 
 
 def prune(base_dir: Path | None = None, day: date | None = None, max_days: int | None = None) -> list[Path]:
@@ -143,29 +159,35 @@ def prune(base_dir: Path | None = None, day: date | None = None, max_days: int |
     if limit <= 0 or not root.exists():
         return []
     key = (str(root), day.isoformat() if day is not None else "", limit)
-    if day is not None and key in _PRUNED:
-        return []
-    if day is not None:
-        _PRUNED.add(key)
-    date_dirs = sorted(
-        (p for p in root.iterdir() if p.is_dir() and _DATE_RE.fullmatch(p.name)),
-        key=lambda p: p.name,
-    )
-    overflow = len(date_dirs) - limit
-    if overflow <= 0:
-        return []
-    removed: list[Path] = []
-    for old_dir in date_dirs[:overflow]:
-        try:
-            shutil.rmtree(old_dir)
-            removed.append(old_dir)
-        except OSError as exc:
-            log.warning("replay archive prune failed for %s: %s", old_dir, exc)
-    return removed
+    with _PRUNE_LOCK:
+        if day is not None and key in _PRUNED:
+            return []
+        date_dirs = sorted(
+            (p for p in root.iterdir() if p.is_dir() and _DATE_RE.fullmatch(p.name)),
+            key=lambda p: p.name,
+        )
+        overflow = len(date_dirs) - limit
+        if overflow <= 0:
+            if day is not None:
+                _PRUNED.add(key)
+            return []
+        removed: list[Path] = []
+        all_ok = True
+        for old_dir in date_dirs[:overflow]:
+            try:
+                shutil.rmtree(old_dir)
+                removed.append(old_dir)
+            except OSError as exc:
+                all_ok = False
+                log.warning("replay archive prune failed for %s: %s", old_dir, exc)
+        if day is not None and all_ok:
+            _PRUNED.add(key)
+        return removed
 
 
 def reset_prune_cache() -> None:
-    _PRUNED.clear()
+    with _PRUNE_LOCK:
+        _PRUNED.clear()
 
 
 def load_latest_eod(
@@ -221,7 +243,9 @@ def load_latest_eod(
             n = arrays["K"].size
             if (
                 not n
+                or not math.isfinite(spot)
                 or spot <= 0
+                or not math.isfinite(at_s)
                 or any(arr.shape != (n,) for arr in arrays.values())
                 or arrays["exp"].min() < 0
                 or arrays["exp"].max() >= len(expiries)
@@ -249,16 +273,22 @@ def archive_column(
     *,
     base_dir: Path | None = None,
     max_days: int | None = None,
+    close_et_min: int | None = None,
 ) -> bool:
     """Update the 60m rolling ring and atomically overwrite today's single ``eod.npz``.
 
     Only accepts ``kind == "live"`` real RTH frames. Never raises: logs a warning
-    and returns ``False`` on any error.
+    and returns ``False`` on any error. ``close_et_min`` is the session close minute
+    in New York time (e.g. 780 for a 13:00 ET early close); defaults to 960 (cutoff 950).
     """
     try:
         if config.is_demo() or not enabled():
             return False
         if not _is_live_rth_col(col):
+            return False
+        spot_f = float(col.spot)
+        at_s_f = float(col.at_s)
+        if not math.isfinite(spot_f) or spot_f <= 0 or not math.isfinite(at_s_f):
             return False
         sym = ticker.upper()
         allow = allowed_tickers()
@@ -266,26 +296,32 @@ def archive_column(
             return False
         t_utc = _normalize_utc(col.t)
         t_et_min = _et_minute_of_day(t_utc)
-        is_final_close = t_et_min >= _FINAL_CLOSE_ET_MIN
+        final_cutoff = _FINAL_CLOSE_ET_MIN if close_et_min is None else (int(close_et_min) - 10)
+        is_final_close = t_et_min >= final_cutoff
         _record_ring(sym, day, col, t_utc)
 
         root = REPLAY_DIR if base_dir is None else base_dir
+        eod_key = (str(root), sym, day.isoformat())
         eod_ok = True
         try:
-            buf = io.BytesIO()
-            np.savez_compressed(
-                buf,
-                v=_FILE_V,
-                day=day.isoformat(),
-                t=t_utc.timestamp(),
-                t_et_min=t_et_min,
-                spot=float(col.spot),
-                at_s=float(col.at_s),
-                is_final_close=is_final_close,
-                expiries=np.array(col.book.expiries, dtype="U10"),
-                **{k: getattr(col.book, k) for k in _ARRAYS},
-            )
-            atomic_write_bytes(_target_path(root, sym, day), buf.getvalue())
+            with _eod_lock(eod_key):
+                last_t = _EOD_LAST_T.get(eod_key)
+                if last_t is None or t_utc >= last_t:
+                    buf = io.BytesIO()
+                    np.savez_compressed(
+                        buf,
+                        v=_FILE_V,
+                        day=day.isoformat(),
+                        t=t_utc.timestamp(),
+                        t_et_min=t_et_min,
+                        spot=spot_f,
+                        at_s=at_s_f,
+                        is_final_close=is_final_close,
+                        expiries=np.array(col.book.expiries, dtype="U10"),
+                        **{k: getattr(col.book, k) for k in _ARRAYS},
+                    )
+                    atomic_write_bytes(_target_path(root, sym, day), buf.getvalue())
+                    _EOD_LAST_T[eod_key] = t_utc
             prune(root, day, max_days=max_days)
         except Exception as exc:  # noqa: BLE001 - eod write failure must not block center tracking
             eod_ok = False

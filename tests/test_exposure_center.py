@@ -419,3 +419,55 @@ def test_endpoint_demo_mode(monkeypatch):
     assert client.get("/api/centers/trajectory?ticker=BAD$$").status_code == 400
     assert client.get("/api/centers/trajectory?ticker=SPY&range_pct=0.5").status_code == 422
     assert client.get("/api/centers/trajectory?ticker=SPY&weight=invalid").status_code == 422
+
+
+def test_backfill_respects_archive_gating_and_allowlist(monkeypatch, tmp_path):
+    base = tmp_path / "replay"
+    day = date(2026, 12, 23)
+    t_live = _et_dt(day, 10, 5)
+    book_live = _make_book([495.0, 500.0, 505.0, 510.0], at_s=t_live.timestamp())
+    monkeypatch.setattr(heatmap, "live_columns", lambda _t, _d: [_make_col(t_live, 504.0, book_live, kind="live")])
+
+    # Disabled archive flag
+    monkeypatch.setenv("GEXLAB_DEMO", "0")
+    monkeypatch.setenv("GEXLAB_REPLAY_ARCHIVE", "0")
+    pts = exposure_center._backfill_from_heatmap("SPY", day, existing_points=[], base_dir=base)
+    assert len(pts) == 1
+    assert not (base / day.isoformat() / "t_SPY" / "centers.json").exists()
+
+    # Non-allowlisted ticker
+    monkeypatch.setenv("GEXLAB_REPLAY_ARCHIVE", "1")
+    monkeypatch.setenv("REPLAY_TICKERS", "SPY")
+    pts_aapl = exposure_center._backfill_from_heatmap("AAPL", day, existing_points=[], base_dir=base)
+    assert len(pts_aapl) == 1
+    assert not (base / day.isoformat() / "t_AAPL" / "centers.json").exists()
+
+    # Allowlisted ticker persists
+    pts_spy = exposure_center._backfill_from_heatmap("SPY", day, existing_points=[], base_dir=base)
+    assert len(pts_spy) == 1
+    assert (base / day.isoformat() / "t_SPY" / "centers.json").exists()
+
+
+def test_build_trajectory_rejects_non_finite_spot(monkeypatch, tmp_path):
+    from gexlab import service
+
+    monkeypatch.setenv("GEXLAB_DEMO", "0")
+    ts = datetime(2026, 12, 23, 15, 0, tzinfo=UTC)
+    for bad_spot in (float("nan"), float("inf"), 0.0):
+        chain = Chain(
+            ticker="SPY",
+            spot=Spot(price=bad_spot, ts=ts, source="schwab", basis="live"),
+            as_of=ts,
+            valuation_ts=ts,
+            feed="schwab",
+            oi_date="2026-12-22",
+            oi_source="schwab",
+            contracts=[],
+            warnings=[],
+        )
+        monkeypatch.setattr(service, "cached_chain", lambda _t, _c=chain: (_c, None, False))
+        monkeypatch.setattr(service, "get_calendar", lambda _dt=None: None)
+        res = exposure_center.build_trajectory("SPY", base_dir=tmp_path / "replay", now_utc=ts)
+        assert res["available"] is False
+        assert res["source"] == "invalid_spot"
+        assert res["live_spot"] is None

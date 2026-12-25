@@ -5,7 +5,7 @@
 @media (min-width: 1181px) {
   .sv-sticky-panel {
     position: sticky;
-    top: 12px;
+    top: calc(var(--topbar) + 12px);
   }
 }
 
@@ -14,7 +14,7 @@
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr);
   gap: 10px;
   align-items: stretch;
-  height: clamp(480px, calc(100vh - 185px), 920px);
+  height: clamp(480px, calc(100vh - var(--topbar) - 131px), 920px);
   min-height: 0;
 }
 
