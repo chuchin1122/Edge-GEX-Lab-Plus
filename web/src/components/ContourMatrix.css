@@ -628,6 +628,10 @@
   color: var(--muted);
 }
 
+.cm-tip-spot {
+  color: var(--text-2);
+}
+
 .cm-tip-tag {
   color: #fcfdbf;
   font-weight: 600;

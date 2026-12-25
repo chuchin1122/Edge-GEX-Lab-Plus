@@ -1196,7 +1196,7 @@ export default function ContourMatrix({
           >
             <div>
               <b>{fut ? `${fut.root} ${futPx(toFut(hover.strike, fut))}` : fmtStrike(hover.strike)}</b>
-              {fut && <span className="cm-tip-muted"> ({fmtStrike(hover.strike)})</span>} | {hover.expiry}
+              {fut && <span className="cm-tip-spot"> ({ticker} {fmtStrike(hover.strike)})</span>} | {hover.expiry}
               {hover.isMaxAbs && <span className="cm-tip-tag"> max |cell|</span>}
               {!hover.isMaxAbs && hover.isMaxPos && <span className="cm-tip-tag"> max +</span>}
             </div>
