@@ -5,6 +5,24 @@ All notable changes to **Edge Greeks Lab** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.2.1] - 2026-12-26
+
+Patch release `v2.2.1` applies 9 targeted frontend and backend P1 hardening fixes (`7ff8e0e`) on top of `v2.2.0` (`2fe77d3`) with zero upstream core intrusion and zero changes to `bsm.py`, `gex.py`, `store.py`, or `gexlab.db` schema.
+
+### Fixed
+- **`LiveMap` 4Hz Rerender (`web/src/screens/LiveMap.tsx`)**: Switched `useNow` to `useNow(!paused && fetchedAt !== null, 1000)` and aligned countdown progress dependencies and SVG ring transition to 1s.
+- **Sticky Panel Topbar Offset (`SplitView.css`, `VolPanel.css`)**: Updated `.sv-sticky-panel` and `.vp-sticky-panel` to `top: calc(var(--topbar) + 12px)` and tied viewport height deductions to `var(--topbar)` so sticky panels clear the 54px topbar.
+- **Stale Response Guards (`SplitView.tsx`, `ContourMatrix.tsx`)**: Added `positions` and optional-safe `range_pct` guards on `mx`/`d`, and `window` guards on `nd`, eliminating brief cross-parameter mismatches during switches.
+- **`Guard` Timers, Eval Key & Sign-Flip Alerts (`AlertGuard.tsx`, `alertGuard.ts`)**: Moved toast timer scheduling/clearing outside the `setToasts` state updater via `toastsRef` (StrictMode-safe), added suppression/feed/sigma/velocity flags to `evalKey`, and added explicit `trend === "flip"` detection with `FLIP` badge and `"flipped"` copy.
+- **`AbortError` Passthrough (`web/src/api/client.ts`)**: Rethrew aborted fetch errors instead of masking them as `ApiError(0, OFFLINE)`.
+- **RV20 Disk Cache Validation (`gexlab/engine/vol_surface.py`)**: Validated JSON root `dict` type and finite non-bool `_ts` in `_read_rv_disk()` and `get_rv20()`, falling back cleanly on corrupt cache files.
+- **`vol_archive` WAL, Read-Only Queries & Finite Guards (`gexlab/vol_archive.py`)**: Enabled `PRAGMA journal_mode=WAL` with `timeout=15.0` on writes, switched `iv_rank_stats()` to read-only URI mode without DDL, and rejected non-finite/bool IV inputs (never clamping `NaN` to `100.0`).
+- **Exposure Center Backfill Gating & Spot Guard (`gexlab/exposure_center.py`)**: Gated `_backfill_from_heatmap()` persistence on `not config.is_demo()`, `replay_archive.enabled()`, and `allowed_tickers()`, and guarded `build_trajectory()` against non-finite/non-positive `live_spot`.
+- **Replay Archive Monotonic Writes, Early Close & Prune Locking (`gexlab/replay_archive.py`)**: Added per-`(root, sym, day)` locking and monotonic `t_utc >= last_t` guard for `eod.npz`, optional `close_et_min` for early-close sessions, `_PRUNE_LOCK` with mark-on-success semantics, and `math.isfinite()` checks for `spot`/`at_s`.
+
+### Changed
+- Bumped `APP_VERSION` in `gexlab/config.py` and `version` in `web/package.json` to `2.2.1` (leaving `MODEL_VERSION = "1.1"` and `GATE_VERSION = "1.3"` unchanged).
+
 ## [2.2.0] - 2026-12-25
 
 Release `v2.2.0` adds Phase 4 local guardrails (`Guard`), Matrix/Split UX polish (compact `OI | +Vol` toggle in `Split`, converged time selector, and index/futures tooltip conversion), and backend/frontend P1 hardening on top of `v2.1.0` (`b12b7dc`).

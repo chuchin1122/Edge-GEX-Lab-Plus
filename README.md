@@ -1,4 +1,4 @@
-# Edge Greeks Lab (`v2.2.0`)
+# Edge Greeks Lab (`v2.2.1`)
 
 > **Community fork of [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) (`v1.7.2` / `d606559`).**
 > Extends the upstream local GEX terminal with multi-Greeks analytics, a viewport-fitted Split dealer view, dynamic node classification & intraday velocity, single-frame EOD anchoring, and a dedicated volatility surface panel while keeping the core GEX engine (`contract_gex()`, `finalize()`, `is_eligible()`, `coverage()`) and `gexlab.db` schema intact. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
@@ -36,6 +36,7 @@
 
 ### Recent Milestones
 
+- **`v2.2.1` (P1 Hardening & Stability):** Resolved `LiveMap` 4Hz full-tree rerender, sticky panel topbar offset, `Split`/`Matrix` stale guards, `AlertGuard` StrictMode timers/evalKey/sign-flip alerts, `AbortError` passthrough, and backend archive/cache safety (`vol_surface`, `vol_archive` WAL/RO/finite guards, `exposure_center` gating/spot checks, `replay_archive` monotonic `eod.npz`/early close/prune lock).
 - **`v2.2.0` (Phase 4 & P1 Hardening):** Shipped local `Guard` guardrails (`alertGuard`, popover, non-blocking toasts), compact `OI | +Vol` toggle in `Split`, `Matrix` tooltip `~SPX / ~NDX` and futures underlying labels, converged `Δ` / `0DTE` time selector, backend concurrency/ETH-archive hardening, and frontend race/dedup fixes.
 - **`v2.1.0` (Phase 2 & Phase 3):** Shipped Forward Implied Probability Cone (`P10-90 / P25-75`), Tempest-Lite `VolPanel` upgrades, topbar `Sigma` daily move ruler, and GEX/VEX exposure-weighted price center trajectory (`Centers` tab).
 
