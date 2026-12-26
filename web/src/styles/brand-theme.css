@@ -123,9 +123,14 @@
   stroke: var(--brand-accent);
 }
 
-/* Normal online status dot (stale, closed, eth, and warn states untouched) */
-.dot:not(.stale):not(.closed):not(.eth) {
+/* Normal online status dot (specificity matches app.css .dot so stale, closed,
+   eth, and Data sources warn/standby dots keep their semantic colors). */
+.dot:where(:not(.stale):not(.closed):not(.eth)) {
   background: var(--brand-accent);
+}
+
+.source-state.ok {
+  color: var(--brand-accent);
 }
 
 .source-state.ok .dot {
