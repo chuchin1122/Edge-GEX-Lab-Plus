@@ -15,6 +15,7 @@ import { CURRENT_GATE, gateMin } from "../lib/gate";
 import FuturesPanel from "../components/FuturesPanel";
 import VoiceAlerts from "../components/VoiceAlerts";
 import AlertGuard from "../components/AlertGuard";
+import PlaybookButton from "../components/PlaybookDrawer";
 import { FUTURES_TICKERS, convOf, futPx, toFut, type FutConv, type StoredOverride } from "../lib/futures";
 import { useAsync, useNow } from "../lib/hooks";
 import { liveOf, spotOf } from "../lib/live";
@@ -790,6 +791,7 @@ export default function LiveMap({ initialTicker, onTicker }: { initialTicker: st
           resetKey={`${ticker}|${selKey}|${signedMode}`}
           fut={conv}
         />
+        <PlaybookButton activeView={view} />
         <div className="refresh">
           <Countdown remaining={remaining} paused={paused} frac={fetchedAt ? Math.min(1, elapsed / refreshS) : 0} loading={map.loading} />
           <button type="button" className="icon-btn" onClick={() => setPaused((p) => !p)} aria-label={paused ? "Resume auto refresh" : "Pause auto refresh"} title={paused ? "Resume" : "Pause"}>
