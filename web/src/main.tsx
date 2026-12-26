@@ -11,6 +11,7 @@ import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "@fontsource/jetbrains-mono/700.css";
 import "./styles/app.css";
+import "./styles/brand-theme.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(

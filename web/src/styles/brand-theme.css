@@ -1,0 +1,133 @@
+/* Edge Greeks Lab brand interaction accent overlay (Cyan #22d3ee).
+   Decoupled from --green / --green-dim / --green-deep so financial semantics
+   (Calls, Positive Gamma, live status dot, eligible cells) remain untouched. */
+
+:root {
+  --brand-accent: #22d3ee;
+  --brand-accent-hover: #67e8f9;
+  --brand-accent-dim: #0e7490;
+  --brand-accent-deep: #083344;
+  --brand-accent-tint: rgba(34, 211, 238, 0.08);
+  --brand-accent-ink: #050a0f;
+}
+
+/* Global focus ring */
+:focus-visible {
+  outline-color: var(--brand-accent);
+}
+
+/* Topbar progress and active navigation */
+.topbar-progress {
+  background: var(--brand-accent);
+}
+
+.nav a[aria-current="page"] {
+  border-bottom-color: var(--brand-accent);
+}
+
+/* Update notification banner */
+.update-banner {
+  border-color: var(--brand-accent-dim);
+  background: var(--brand-accent-tint);
+}
+
+.update-banner b {
+  color: var(--brand-accent);
+}
+
+/* Chips and segmented controls */
+.chip[aria-pressed="true"],
+.chip.on {
+  color: var(--brand-accent);
+  border-color: var(--brand-accent-dim);
+  background: var(--brand-accent-tint);
+}
+
+.chip.ticker[aria-pressed="true"] {
+  color: var(--brand-accent-ink);
+  background: var(--brand-accent);
+  border-color: var(--brand-accent);
+}
+
+.seg button[aria-pressed="true"] {
+  box-shadow: inset 0 -2px 0 var(--brand-accent);
+}
+
+/* Primary action button */
+.btn.primary {
+  background: var(--brand-accent);
+  border-color: var(--brand-accent);
+  color: var(--brand-accent-ink);
+}
+
+.btn.primary:hover:not(:disabled) {
+  background: var(--brand-accent-hover);
+  border-color: var(--brand-accent-hover);
+}
+
+/* Table row highlight */
+.tbl tbody tr.hl td {
+  background: var(--brand-accent-tint);
+}
+
+/* VoiceAlerts controls and toast */
+.va-row input {
+  accent-color: var(--brand-accent);
+}
+
+.va-toast {
+  border-color: var(--brand-accent-dim);
+  border-left-color: var(--brand-accent);
+}
+
+/* AlertGuard interactive controls and info accents (warn/critical stay amber/red).
+   Uses :root prefix so overrides win cleanly even when AlertGuard.css loads later in the bundle. */
+:root .ag-shield.on {
+  color: var(--brand-accent);
+}
+
+:root .ag .chip.on .ag-badge {
+  background: var(--brand-accent);
+  color: var(--brand-accent-ink);
+}
+
+:root .ag-row input {
+  accent-color: var(--brand-accent);
+}
+
+:root .ag-preset-btn.on {
+  border-color: var(--brand-accent-dim);
+  background: var(--brand-accent-deep);
+  color: var(--brand-accent);
+}
+
+:root .ag-mini-btn:hover {
+  border-color: var(--brand-accent-dim);
+  color: var(--brand-accent);
+}
+
+:root .ag-log-item:not(.sev-warn):not(.sev-critical) .ag-log-dot {
+  background: var(--brand-accent);
+}
+
+:root .ag-toast:not(.sev-warn):not(.sev-critical) {
+  border-left-color: var(--brand-accent);
+}
+
+:root .ag-toast-badge:not(.sev-warn):not(.sev-critical) {
+  color: var(--brand-accent);
+}
+
+/* Refresh countdown active ring (track circle and paused state untouched) */
+.refresh svg circle:nth-of-type(2)[stroke="var(--green)"] {
+  stroke: var(--brand-accent);
+}
+
+/* Normal online status dot (stale, closed, eth, and warn states untouched) */
+.dot:not(.stale):not(.closed):not(.eth) {
+  background: var(--brand-accent);
+}
+
+.source-state.ok .dot {
+  background: var(--brand-accent);
+}
