@@ -1,4 +1,4 @@
-# Edge Greeks Lab (`v2.3.0`)
+# Edge Greeks Lab (`v2.3.1`)
 
 > **Community fork of [simonro/Edge-GEX-Lab](https://github.com/simonro/Edge-GEX-Lab) (`v1.7.2` / `d606559`).**
 > Extends the upstream local GEX terminal with multi-Greeks analytics, a viewport-fitted Split dealer view, dynamic node classification & intraday velocity, single-frame EOD anchoring, and a dedicated volatility surface panel while keeping the core GEX engine (`contract_gex()`, `finalize()`, `is_eligible()`, `coverage()`) and `gexlab.db` schema intact. See [`CHANGELOG.md`](CHANGELOG.md) for full release history.
@@ -14,7 +14,7 @@
 | **Implied Cone & Sigma Ruler** | Forward Implied Probability Cone (`P10-90 / P25-75`, `1sigma / 2sigma`, Skew-Adjusted Lognormal on the RTH trading-hour clock) via the `Cone` toggle in `SplitView`, EOD/ETH/terminal window safeguards, and topbar `Sigma` daily move ruler (`Move: ±X.XXσ` vs `prev_close`, 0 extra `/chains` requests). |
 | **Exposure Centers Trajectory** | GEX/VEX exposure-weighted price center trajectory (`Top P25` default + `Full` toggle, weighted `±1σ` bands, `09:30-09:45 ET` Opening Window Envelope, atomic daily `centers.json`, 0 extra `/chains` requests) rendered in a lazy-loaded **`Centers`** tab powered by `lightweight-charts`. |
 | **Volatility & ETH / Futures** | Tempest-Lite **`Volatility`** panel (IV term structure, 25Δ skew, RV20/VRP, near-term `1/K^2` **`VarSwap (~XD)`** & Skew Premium KPI, IV Rank/Percentile backed by daily SQLite archive `vol_history.db`, `1D / 1W / 30D* / 3M*` horizon move strip with honest `proxy_scaled` labeling, Call/Put Tilt, Contango/Backwardation badge), SPX non-RTH **ETH `/ES`-implied** refresh with persisted base-chain fallback, and **`Index / Futures`** equivalent conversion wired across `ContourMatrix`, `ContourCard`, `SplitView`, `Centers`, and EOD banners. |
-| **Brand & UX** | Rebranded `Edge Greeks Lab` visual identity (logo, favicon, title, update banner), unified portal-based `<DarkTip>` tooltips, subtle SWR refresh motion guards, and 100% English dark-terminal UI copy. |
+| **Brand & UX** | Rebranded `Edge Greeks Lab` visual identity (logo, favicon, title, update banner), standalone cyan brand interaction override layer (`web/src/styles/brand-theme.css`, `#22d3ee`, decoupled from financial `--green`), 55s SWR memory query cache (`web/src/lib/queryCache.ts`) for instant tab switching, unified portal-based `<DarkTip>` tooltips, subtle SWR refresh motion guards, and 100% English dark-terminal UI copy. |
 
 ### Additional Dependency (`nightwatch-contour`) & Development Commands
 
@@ -36,6 +36,7 @@
 
 ### Recent Milestones
 
+- **`v2.3.1` (Cyan Brand Theme Override & Banner Spacing):** Added standalone `web/src/styles/brand-theme.css` (`#22d3ee` interaction accents, refresh ring, and normal online dot decoupled from financial `--green`), aligned `Data sources` `Connected` text/dot states while preserving `warn`/`standby` semantic colors, and restored `14px` bottom spacing on `.update-banner.warn`.
 - **`v2.3.0` (Charm Basins, VarSwap IV & Instant Tab Switching):** Added Charm Basins potential field engine/route and `Dealer Chart` `Basins` overlay (`MAG`/`REP` levels + `U(S)` strip), near-term `1/K^2` `VarSwap (~XD)` & Skew Premium KPI in `VolPanel`, 55s SWR memory query cache for 0ms tab switching, and unified `Dealer Chart` candle colors.
 - **`v2.2.1` (P1 Hardening & Stability):** Resolved `LiveMap` 4Hz full-tree rerender, sticky panel topbar offset, `Split`/`Matrix` stale guards, `AlertGuard` StrictMode timers/evalKey/sign-flip alerts, `AbortError` passthrough, and backend archive/cache safety (`vol_surface`, `vol_archive` WAL/RO/finite guards, `exposure_center` gating/spot checks, `replay_archive` monotonic `eod.npz`/early close/prune lock).
 - **`v2.2.0` (Phase 4 & P1 Hardening):** Shipped local `Guard` guardrails (`alertGuard`, popover, non-blocking toasts), compact `OI | +Vol` toggle in `Split`, `Matrix` tooltip `~SPX / ~NDX` and futures underlying labels, converged `Δ` / `0DTE` time selector, backend concurrency/ETH-archive hardening, and frontend race/dedup fixes.

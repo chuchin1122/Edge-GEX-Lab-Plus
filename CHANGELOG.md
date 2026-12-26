@@ -5,6 +5,21 @@ All notable changes to **Edge Greeks Lab** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.1] - 2026-12-26
+
+Patch release `v2.3.1` adds a standalone cyan brand interaction theme layer (`web/src/styles/brand-theme.css`) and polishes `Data sources` status states and top alert banner spacing on top of `v2.3.0` (`6e31a0f`).
+Zero backend changes and zero edits to upstream `.css` or `.tsx` files (only 1 import line added in `web/src/main.tsx`); financial semantic `--green` / `--green-dim` / `--green-deep` tokens remain untouched.
+
+### Added
+- **Standalone Cyan Brand Accent Layer (`1ba2635`)**: Added `web/src/styles/brand-theme.css` imported from `web/src/main.tsx` with decoupled `--brand-accent` tokens (`#22d3ee`, hover `#67e8f9`, dim `#0e7490`, deep `#083344`, dark ink `#050a0f`) covering `:focus-visible`, `.topbar-progress`, active navigation, `.update-banner`, `.chip`/`.seg`/`.btn.primary`, table row highlights, `VoiceAlerts`, `AlertGuard` (with `:root` specificity and `:not(.sev-warn):not(.sev-critical)` guards), the active `Countdown` progress ring, and normal online `.dot` indicators.
+
+### Fixed
+- **`Data sources` Status State Specificity (`5f67dea`)**: Tightened `.dot` override to `.dot:where(:not(.stale):not(.closed):not(.eth))` so `Sign-in ending` (amber) and `Standby` (gray) dots retain their semantic colors, and added `.source-state.ok` cyan styling for `Connected` text and dot.
+- **Top Alert Banner Bottom Spacing (`b67632b`)**: Restored `margin-bottom: 14px` on `.update-banner.warn` inside `brand-theme.css` so warning banners no longer touch the ticker bar below.
+
+### Changed
+- Bumped `APP_VERSION` in `gexlab/config.py` and `version` in `web/package.json` to `2.3.1` (leaving `MODEL_VERSION = "1.1"` and `GATE_VERSION = "1.3"` unchanged).
+
 ## [2.3.0] - 2026-12-26
 
 Release `v2.3.0` introduces **Charm Basins** potential field analytics, near-term **`1/K^2` VarSwap IV & Skew Premium**, a **55s SWR memory query cache** for instant tab switching, and unified **`Dealer Chart`** candle colors on top of `v2.2.1` (`45ca03a`).
