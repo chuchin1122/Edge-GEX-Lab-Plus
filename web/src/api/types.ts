@@ -1272,3 +1272,48 @@ export interface CentersTrajectoryResponse {
   opening_windows?: Record<CentersWeightMode, OpeningWindow>;
   points: CentersPoint[];
 }
+
+export type CharmBasinKind = "attractor" | "repeller";
+export type CharmBasinFieldState = "attracting" | "repelling" | "neutral";
+
+export interface CharmBasinLevel {
+  price: number;
+  kind: CharmBasinKind;
+  prominence: number;
+  delta_u: number | null;
+  slope_usd_per_hr_pt: number | null;
+  distance_pct: number | null;
+  potential: number | null;
+}
+
+export interface CharmBasinsData {
+  available: boolean;
+  ticker: string;
+  reason?: string;
+  message?: string;
+  as_of?: string | null;
+  spot: number | null;
+  positions: HeatPositions;
+  positions_used: HeatPositions;
+  volume_available: boolean;
+  range_pct: number;
+  expiries_requested: string;
+  expiries_used: string[];
+  session_date_et?: string | null;
+  session_mode?: string | null;
+  eth_implied?: Record<string, unknown> | null;
+  stale: boolean;
+  clamped_0dte: boolean;
+  charm_min_t_h: number;
+  contracts_used: number;
+  spot_force_usd_per_h: number | null;
+  gross_charm_usd_per_h: number | null;
+  net_to_gross_ratio: number | null;
+  field_state: CharmBasinFieldState;
+  attractors: CharmBasinLevel[];
+  repellers: CharmBasinLevel[];
+  levels: CharmBasinLevel[];
+  grid_prices: (number | null)[];
+  force_curve: (number | null)[];
+  potential_curve: (number | null)[];
+}

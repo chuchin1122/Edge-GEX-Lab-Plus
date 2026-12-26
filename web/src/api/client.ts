@@ -1,5 +1,6 @@
 import type {
   CentersTrajectoryResponse,
+  CharmBasinsData,
   ContourBaseline,
   ContourEvolution,
   ContourMatrixData,
@@ -126,6 +127,8 @@ export const apiKeys = {
     })}`,
   centersTrajectory: (ticker: string, rangePct = 0.05, mode: HeatPositions = "oi") =>
     `/api/centers/trajectory?${q({ ticker, range_pct: rangePct, mode })}`,
+  charmBasins: (ticker: string, positions: HeatPositions = "oi", rangePct = 3, expiries = "all") =>
+    `/api/charm/basins?${q({ ticker, positions, range_pct: rangePct, expiries: expiries || "all" })}`,
 };
 
 export const api = {
@@ -182,4 +185,6 @@ export const api = {
       apiKeys.centersTrajectory(ticker, rangePct, mode),
       signal ? { signal } : undefined,
     ),
+  charmBasins: (ticker: string, positions: HeatPositions = "oi", rangePct = 3, expiries = "all") =>
+    http<CharmBasinsData>(apiKeys.charmBasins(ticker, positions, rangePct, expiries)),
 };

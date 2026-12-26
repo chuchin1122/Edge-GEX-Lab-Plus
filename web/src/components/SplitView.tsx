@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { api, apiKeys } from "../api/client";
 import type {
+  CharmBasinLevel,
+  CharmBasinsData,
   ContourMatrixData,
   ContourView,
   HeatCandle,
@@ -35,6 +37,23 @@ import { DarkTip } from "./ui";
 import "./SplitView.css";
 
 const CONE_STORAGE_KEY = "gexlab.splitCone";
+const BASINS_STORAGE_KEY = "gexlab.splitBasins";
+
+function readBasinsOpen(): boolean {
+  try {
+    return window.localStorage.getItem(BASINS_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function storeBasinsOpen(open: boolean) {
+  try {
+    window.localStorage.setItem(BASINS_STORAGE_KEY, open ? "1" : "0");
+  } catch {
+    /* storage blocked */
+  }
+}
 
 function readConeOpen(): boolean {
   try {
@@ -110,6 +129,7 @@ export default function SplitView({
   const [pinnedStrike, setPinnedStrike] = useState<number | null>(null);
   const [hoverBarIdx, setHoverBarIdx] = useState<number | null>(null);
   const [showCone, setShowCone] = useState<boolean>(readConeOpen);
+  const [showBasins, setShowBasins] = useState<boolean>(readBasinsOpen);
   const [coneHoverKey, setConeHoverKey] = useState<string | null>(null);
   const [coneHoverInfo, setConeHoverInfo] = useState<ConeHoverInfo | null>(null);
   const [svgWrapRef, svgSize] = useMeasure<HTMLDivElement>();
@@ -123,6 +143,14 @@ export default function SplitView({
     });
     setConeHoverKey(null);
     setConeHoverInfo(null);
+  };
+
+  const toggleBasins = () => {
+    setShowBasins((prev) => {
+      const next = !prev;
+      storeBasinsOpen(next);
+      return next;
+    });
   };
 
   useEffect(() => {
@@ -174,6 +202,12 @@ export default function SplitView({
       previewEod,
     }),
   );
+  const basinsQ = useAsync<CharmBasinsData>(
+    () => api.charmBasins(ticker, positions, rangePct, "all"),
+    [ticker, positions, rangePct, refreshKey],
+    showBasins,
+    apiKeys.charmBasins(ticker, positions, rangePct, "all"),
+  );
 
   const hm = heatQ.data && heatQ.data.ticker === ticker ? heatQ.data : null;
   const ct = contourQ.data && contourQ.data.ticker === ticker ? contourQ.data : null;
@@ -191,6 +225,22 @@ export default function SplitView({
     nodeDynQ.data.window === nodeWindow
       ? nodeDynQ.data
       : null;
+  const basins =
+    showBasins &&
+    basinsQ.data &&
+    basinsQ.data.available &&
+    basinsQ.data.ticker === ticker &&
+    basinsQ.data.positions === positions &&
+    Math.abs(basinsQ.data.range_pct - rangePct) < 1e-9
+      ? basinsQ.data
+      : null;
+  const basinLevels: CharmBasinLevel[] = useMemo(() => {
+    if (!basins) return [];
+    return [...basins.attractors.slice(0, 2), ...basins.repellers.slice(0, 2)];
+  }, [basins]);
+  const hasBasinsCurve = Boolean(
+    basins && basins.grid_prices.length >= 2 && basins.potential_curve.length === basins.grid_prices.length,
+  );
 
   useEffect(() => {
     onNodeDynamics?.(nd);
@@ -369,11 +419,16 @@ export default function SplitView({
   const padT = 14;
   const padB = 18;
   const coneW = showCone ? Math.round(W < 520 ? 96 : Math.max(96, Math.min(148, W * 0.22))) : 0;
-  const plotW = Math.max(120, W - padL - padR - coneW);
+  const basinsW = showBasins && hasBasinsCurve ? 30 : 0;
+  // Reserve 10px breathing gap plus 5px label tuck when Cone and Basins are both open.
+  const coneBasinGap = showCone && basinsW > 0 ? 10 : 0;
+  const coneRightPad = showCone && basinsW > 0 ? 5 : 0;
+  const plotW = Math.max(120, W - padL - padR - coneW - coneBasinGap - coneRightPad - basinsW);
   const plotH = H - padT - padB;
   const eodAnchored = Boolean(nd?.eod_anchor?.active);
   const probCone = volSurface && volSurface.ticker === ticker ? volSurface.prob_cone ?? null : null;
   const coneClipId = `sv-cone-clip-${ticker.replace(/[^A-Za-z0-9_-]/g, "")}`;
+  const basinClipId = `sv-basin-clip-${ticker.replace(/[^A-Za-z0-9_-]/g, "")}`;
 
   const { yMin, yMax } = useMemo(() => {
     const prices: number[] = [];
@@ -412,6 +467,42 @@ export default function SplitView({
 
   const yAt = (p: number) => padT + (1 - (p - yMin) / Math.max(1e-6, yMax - yMin)) * plotH;
   const yTicks = [0, 0.25, 0.5, 0.75, 1].map((f) => yMin + (yMax - yMin) * f);
+
+  // Ultra-narrow U(S) potential profile aligned to the exact same yAt(p) scale.
+  const basinStrip = useMemo(() => {
+    if (!basins || !hasBasinsCurve || basinsW <= 0) return null;
+    const pts: { p: number; u: number }[] = [];
+    for (let i = 0; i < basins.grid_prices.length; i++) {
+      const p = basins.grid_prices[i];
+      const u = basins.potential_curve[i];
+      if (p == null || u == null || !Number.isFinite(p) || !Number.isFinite(u)) continue;
+      if (p >= yMin && p <= yMax) pts.push({ p, u });
+    }
+    if (pts.length < 2) return null;
+    const uVals = pts.map((x) => x.u);
+    const uMin = Math.min(0, ...uVals);
+    const uMax = Math.max(0, ...uVals);
+    const uSpan = uMax - uMin;
+    if (!(uSpan > 0)) return null;
+    const x0 = W - padR - basinsW;
+    const xInnerPad = 3;
+    const xAtU = (u: number) => x0 + xInnerPad + ((u - uMin) / uSpan) * Math.max(4, basinsW - xInnerPad * 2);
+    const zeroX = xAtU(0);
+    const linePts = pts.map((pt) => `${xAtU(pt.u).toFixed(1)},${yAt(pt.p).toFixed(1)}`).join(" ");
+    const firstY = yAt(pts[0].p).toFixed(1);
+    const lastY = yAt(pts[pts.length - 1].p).toFixed(1);
+    const areaPts = `${zeroX.toFixed(1)},${firstY} ${linePts} ${zeroX.toFixed(1)},${lastY}`;
+    const markers = basinLevels
+      .filter((lv) => lv.price >= yMin && lv.price <= yMax && lv.potential != null && Number.isFinite(lv.potential))
+      .map((lv) => ({
+        key: `${lv.kind}-${lv.price}`,
+        cx: xAtU(lv.potential as number),
+        cy: yAt(lv.price),
+        color: lv.kind === "attractor" ? "#22d3ee" : "#f472b6",
+        label: `${lv.kind === "attractor" ? "MAG" : "REP"} ${priceLabel(lv.price, fut)}`,
+      }));
+    return { x0, zeroX, linePts, areaPts, markers };
+  }, [basins, hasBasinsCurve, basinsW, W, padR, yMin, yMax, basinLevels, fut]);
 
   const slotW = bars.length > 0 ? plotW / bars.length : plotW;
   const bodyW = Math.max(2, Math.min(12, slotW * 0.64));
@@ -483,6 +574,15 @@ export default function SplitView({
               title="Toggle forward implied probability cone (+30m / +1h / To Close)"
             >
               Cone
+            </button>
+            <button
+              type="button"
+              className={`sv-cone-btn sv-basins-btn${showBasins ? " is-active" : ""}`}
+              aria-pressed={showBasins}
+              onClick={toggleBasins}
+              title="Toggle Charm Basins (top 2 attractors/repellers and U(S) potential strip)"
+            >
+              Basins
             </button>
             <div className="sv-tfs" role="group" aria-label="Candle timeframe">
               {TFS.map((t) => (
@@ -632,6 +732,108 @@ export default function SplitView({
                 );
               })}
 
+              {/* Charm Basins Top 2 Attractors & Repellers */}
+              {showBasins && basinLevels.map((lv) => {
+                if (lv.price < yMin || lv.price > yMax) return null;
+                const y = yAt(lv.price);
+                const isMag = lv.kind === "attractor";
+                const col = isMag ? "#22d3ee" : "#f472b6";
+                const dash = isMag ? "6 3 2 3" : "5 3";
+                const txt = `${isMag ? "MAG" : "REP"} ${priceLabel(lv.price, fut)}`;
+                const isHot = sameStrike(activeStrike, lv.price);
+                const tagW = txt.length * 5.6 + 8;
+                const tagX = Math.max(padL + 2, padL + plotW - tagW - 2);
+                const promPct = (lv.prominence * 100).toFixed(1);
+                return (
+                  <g
+                    key={`basin-${lv.kind}-${lv.price}`}
+                    style={{ cursor: "pointer" }}
+                    onMouseEnter={() => setHoverStrike(lv.price)}
+                    onMouseLeave={() => setHoverStrike(null)}
+                    onClick={() => togglePin(lv.price)}
+                  >
+                    <title>{`${isMag ? "Attractor (Charm valley)" : "Repeller (Charm ridge)"} @ ${priceLabel(lv.price, fut)} | prominence ${promPct}%`}</title>
+                    <line x1={padL} x2={W - padR - basinsW} y1={y} y2={y} stroke="transparent" strokeWidth={7} />
+                    <line
+                      x1={padL}
+                      x2={W - padR - basinsW}
+                      y1={y}
+                      y2={y}
+                      stroke={col}
+                      strokeWidth={isHot ? 2.1 : 1.15}
+                      strokeDasharray={dash}
+                      strokeOpacity={activeStrike != null && !isHot ? 0.3 : 0.82}
+                    />
+                    <rect
+                      x={tagX}
+                      y={y - 10}
+                      width={tagW}
+                      height={12}
+                      rx={2}
+                      fill="#0b0f17"
+                      fillOpacity={0.88}
+                      stroke={col}
+                      strokeOpacity={isHot ? 0.95 : 0.5}
+                      strokeWidth={isHot ? 1.1 : 0.7}
+                    />
+                    <text x={tagX + 4} y={y - 1.5} className="sv-lvl-tag" fill={col}>
+                      {txt}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Ultra-narrow Charm Basins U(S) Potential Strip */}
+              {basinStrip && (
+                <g pointerEvents="none">
+                  <defs>
+                    <clipPath id={basinClipId}>
+                      <rect x={basinStrip.x0} y={padT} width={basinsW} height={plotH} />
+                    </clipPath>
+                  </defs>
+                  <rect
+                    x={basinStrip.x0}
+                    y={padT}
+                    width={basinsW}
+                    height={plotH}
+                    fill="rgba(15, 23, 42, 0.45)"
+                    stroke="rgba(148, 163, 184, 0.14)"
+                    strokeWidth={0.8}
+                  />
+                  <line
+                    x1={basinStrip.zeroX}
+                    x2={basinStrip.zeroX}
+                    y1={padT}
+                    y2={padT + plotH}
+                    stroke="rgba(148, 163, 184, 0.28)"
+                    strokeDasharray="2 2"
+                    strokeWidth={0.8}
+                  />
+                  <g clipPath={`url(#${basinClipId})`}>
+                    <polygon points={basinStrip.areaPts} fill="rgba(56, 189, 248, 0.12)" />
+                    <polyline
+                      points={basinStrip.linePts}
+                      fill="none"
+                      stroke="#7dd3fc"
+                      strokeOpacity={0.78}
+                      strokeWidth={1.2}
+                    />
+                    {basinStrip.markers.map((mk) => (
+                      <circle key={mk.key} cx={mk.cx} cy={mk.cy} r={2.3} fill={mk.color} />
+                    ))}
+                  </g>
+                  <text
+                    x={basinStrip.x0 + basinsW / 2}
+                    y={padT + plotH + 11}
+                    textAnchor="middle"
+                    className="sv-axis-txt"
+                    style={{ fontSize: 8.5, fill: "#64748b" }}
+                  >
+                    U(S)
+                  </text>
+                </g>
+              )}
+
               {/* Forward Implied Probability Cone (same SVG, shared yAt scale) */}
               {showCone && coneW > 0 && (
                 <ProbConeLayer
@@ -699,6 +901,46 @@ export default function SplitView({
                   >
                     <i style={{ background: lvl.color }} />
                     {lvl.label} {priceLabel(lvl.strike, fut)}
+                  </span>
+                </DarkTip>
+              );
+            })}
+            {showBasins && basins && (
+              <span
+                className={`sv-basin-chip is-${basins.field_state}`}
+                title={`Charm field: ${basins.field_state} | net/gross ${
+                  basins.net_to_gross_ratio != null ? `${(basins.net_to_gross_ratio * 100).toFixed(1)}%` : "n/a"
+                }${basins.clamped_0dte ? " | 0DTE T clamped to 0.5h" : ""}${basins.stale ? " | stale chain" : ""}`}
+              >
+                {basins.field_state === "attracting"
+                  ? "Attracting"
+                  : basins.field_state === "repelling"
+                    ? "Repelling"
+                    : "Neutral"}
+                {basins.net_to_gross_ratio != null && ` ${(basins.net_to_gross_ratio * 100).toFixed(0)}%`}
+                {basins.clamped_0dte && <b className="sv-basin-clamp"> 0.5h</b>}
+              </span>
+            )}
+            {showBasins && basinLevels.map((lv) => {
+              const isMag = lv.kind === "attractor";
+              const col = isMag ? "#22d3ee" : "#f472b6";
+              const lbl = `${isMag ? "MAG" : "REP"} ${priceLabel(lv.price, fut)}`;
+              const isHot = sameStrike(activeStrike, lv.price);
+              return (
+                <DarkTip
+                  key={`leg-basin-${lv.kind}-${lv.price}`}
+                  text={`${isMag ? "Charm attractor" : "Charm repeller"} @ ${priceLabel(lv.price, fut)} (prominence ${(lv.prominence * 100).toFixed(1)}%)`}
+                  clickToggle
+                >
+                  <span
+                    className={`sv-leg${isHot ? " is-hot" : ""}`}
+                    tabIndex={0}
+                    onMouseEnter={() => setHoverStrike(lv.price)}
+                    onMouseLeave={() => setHoverStrike(null)}
+                    onClick={() => togglePin(lv.price)}
+                  >
+                    <i style={{ background: col }} />
+                    {lbl}
                   </span>
                 </DarkTip>
               );

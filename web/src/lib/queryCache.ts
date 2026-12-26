@@ -15,6 +15,7 @@ const CACHEABLE_PATHS = new Set<string>([
   "/api/centers/trajectory",
   "/api/vol/surface",
   "/api/futures",
+  "/api/charm/basins",
 ]);
 
 interface CacheEntry<T = unknown> {
