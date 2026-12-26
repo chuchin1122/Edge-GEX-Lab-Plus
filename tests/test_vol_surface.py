@@ -389,3 +389,126 @@ def test_vol_archive_wal_readonly_and_finite_guards(tmp_path: Path) -> None:
     good = vol_archive.iv_rank_stats("SPX", 17.0, db_path=db, min_samples=3)
     assert good["available"] is True
     assert good["iv_rank"] == 50.0
+
+
+def _mk_varswap_chain(
+    spot: float,
+    expiry: date,
+    strikes: list[float],
+    iv_fn,
+    *,
+    val: datetime | None = None,
+    bid_override: dict[tuple[str, float], tuple[float, float]] | None = None,
+) -> Chain:
+    ts = val or datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    dte = (expiry - ts.date()).days
+    t_years = max(dte / 365.0, 1e-6)
+    contracts: list[Contract] = []
+    for k in strikes:
+        iv = float(iv_fn(k))
+        for opt_type in ("put", "call"):
+            px = bsm.option_price(spot, k, t_years, 0.0, iv, opt_type, 0.0)
+            half_sp = max(0.01, px * 0.01)
+            bid = max(0.01, px - half_sp) if px > 0.01 else 0.0
+            ask = max(bid + 0.01, px + half_sp)
+            if bid_override and (opt_type, k) in bid_override:
+                bid, ask = bid_override[(opt_type, k)]
+            c = _mk_contract(f"{opt_type[0].upper()}{int(k)}", k, expiry, opt_type, iv)
+            c.bid = bid
+            c.ask = ask
+            contracts.append(c)
+    return _mk_chain(contracts, spot=spot, val=ts)
+
+
+def test_varswap_flat_iv_matches_atm():
+    val = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    exp = date(2026, 12, 30)  # 7 DTE
+    strikes = [float(k) for k in range(80, 121, 1)]
+    chain = _mk_varswap_chain(100.0, exp, strikes, lambda _k: 0.20, val=val)
+    ref_pt = {"expiry": exp.isoformat(), "settlement": "PM", "dte_days": 7.0, "atm_iv_pct": 20.0}
+
+    vs = vol_surface.compute_varswap_iv(chain, cal=None, ref_pt=ref_pt)
+    assert vs["available"] is True
+    assert vs["r_assumed"] == 0.0
+    assert vs["put_wing_count"] >= 4
+    assert vs["call_wing_count"] >= 4
+    assert abs(vs["skew_prem_pts"]) < 1.5
+    assert vs["varswap_iv_pct"] == vs["atm_iv_pct"] + vs["skew_prem_pts"] or abs(vs["varswap_iv_pct"] - (vs["atm_iv_pct"] + vs["skew_prem_pts"])) < 0.02
+
+
+def test_varswap_negative_skew_raises_skew_premium():
+    val = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    exp = date(2026, 12, 30)  # 7 DTE
+    strikes = [float(k) for k in range(80, 121, 1)]
+
+    def _skew_iv(k: float) -> float:
+        m = (k - 100.0) / 100.0
+        # Steeper downside put wing IV, mildly declining upside call wing.
+        return max(0.14, 0.20 - 0.9 * m + (1.5 * m * m if m < 0 else 0.0))
+
+    chain = _mk_varswap_chain(100.0, exp, strikes, _skew_iv, val=val)
+    ref_pt = {"expiry": exp.isoformat(), "settlement": "PM", "dte_days": 7.0, "atm_iv_pct": 20.0}
+
+    vs = vol_surface.compute_varswap_iv(chain, cal=None, ref_pt=ref_pt)
+    assert vs["available"] is True
+    assert vs["varswap_iv_pct"] > vs["atm_iv_pct"]
+    assert vs["skew_prem_pts"] > 0.5
+
+
+def test_varswap_double_zero_bid_truncation_and_min_wings():
+    val = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    exp = date(2026, 12, 30)
+    strikes = [float(k) for k in range(85, 116, 1)]
+
+    # Force two consecutive zero-bid puts at 98 and 97 -> only 2 puts (99) before cut (< 4 wings).
+    overrides = {
+        ("put", 98.0): (0.0, 0.05),
+        ("put", 97.0): (0.0, 0.05),
+    }
+    # Use higher IV so strikes 99..88 all carry positive theoretical bids unless overridden.
+    chain = _mk_varswap_chain(100.0, exp, strikes, lambda _k: 0.35, val=val, bid_override=overrides)
+    ref_pt = {"expiry": exp.isoformat(), "settlement": "PM", "dte_days": 7.0, "atm_iv_pct": 35.0}
+
+    vs = vol_surface.compute_varswap_iv(chain, cal=None, ref_pt=ref_pt)
+    assert vs["available"] is False
+    assert vs["reason"] == "insufficient_wings"
+    assert vs["put_wing_count"] < 4
+
+    # Single zero-bid put does NOT stop scan; two consecutive stops cleanly further out.
+    overrides_ok = {
+        ("put", 94.0): (0.0, 0.05),  # single gap allowed
+        ("put", 91.0): (0.0, 0.05),
+        ("put", 90.0): (0.0, 0.05),  # double zero truncates here
+    }
+    chain_ok = _mk_varswap_chain(100.0, exp, strikes, lambda _k: 0.35, val=val, bid_override=overrides_ok)
+    vs_ok = vol_surface.compute_varswap_iv(chain_ok, cal=None, ref_pt=ref_pt)
+    assert vs_ok["available"] is True
+    assert vs_ok["put_wing_count"] == 7  # 99,98,97,96,95,93,92
+
+
+def test_varswap_edge_guardrails():
+    val = datetime(2026, 12, 23, 15, 0, tzinfo=timezone.utc)
+    # 0DTE and 1DTE rejected (< 2.0 days).
+    for dte in (0, 1):
+        exp = val.date() + timedelta(days=dte)
+        ch = _mk_varswap_chain(100.0, exp, [float(k) for k in range(90, 111)], lambda _k: 0.20, val=val)
+        ref = {"expiry": exp.isoformat(), "settlement": "PM", "dte_days": float(dte), "atm_iv_pct": 20.0}
+        res = vol_surface.compute_varswap_iv(ch, cal=None, ref_pt=ref)
+        assert res["available"] is False
+        assert res["reason"] == "dte_too_short"
+
+    # Empty chain.
+    exp7 = date(2026, 12, 30)
+    ref7 = {"expiry": exp7.isoformat(), "settlement": "PM", "dte_days": 7.0, "atm_iv_pct": 20.0}
+    res_empty = vol_surface.compute_varswap_iv(_mk_chain([], spot=100.0, val=val), cal=None, ref_pt=ref7)
+    assert res_empty["available"] is False
+    assert res_empty["reason"] == "no_quotes"
+
+    # Non-finite quotes ignored gracefully.
+    bad_ch = _mk_varswap_chain(100.0, exp7, [float(k) for k in range(90, 111)], lambda _k: 0.20, val=val)
+    for c in bad_ch.contracts:
+        c.bid = float("nan")
+        c.ask = float("inf")
+    res_bad = vol_surface.compute_varswap_iv(bad_ch, cal=None, ref_pt=ref7)
+    assert res_bad["available"] is False
+    assert res_bad["reason"] == "no_quotes"

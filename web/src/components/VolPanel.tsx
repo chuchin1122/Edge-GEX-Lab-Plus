@@ -273,6 +273,8 @@ export default function VolPanel({
   const ivr = d.iv_rank;
   const moves = d.horizon_moves ?? [];
   const tilt = d.skew_tilt;
+  const vs = d.varswap ?? null;
+  const vsDteLabel = vs?.dte_days != null && Number.isFinite(vs.dte_days) ? `~${Math.round(vs.dte_days)}D` : "~7D";
   const regime = termRegime(term);
   const hasProxyMove = moves.some((mv) => mv.proxy_scaled);
   const isEth = d.session_mode === "eth_es_implied";
@@ -354,6 +356,31 @@ export default function VolPanel({
             {s.skew_ref_expiry
               ? `${s.skew_ref_expiry} · P/C ${s.skew_pc_ratio?.toFixed(2) ?? "—"}`
               : "0DTE excluded"}
+          </div>
+        </div>
+
+        <div className="vp-kpi">
+          <div className="vp-kpi-head">
+            <span>VarSwap ({vsDteLabel})</span>
+            <DarkTip
+              text="Model-free 1/K^2 weighted variance-swap IV on the same near-term expiry as ATM IV (ref). Assumes r = 0.0 and uses the cached +-20% strike chain with two-zero-bid wing truncation. Skew Prem = VarSwap IV minus ATM IV."
+              clickToggle
+            >
+              <span className="vp-info-dot" tabIndex={0}>?</span>
+            </DarkTip>
+          </div>
+          <div className={`vp-kpi-val${vs?.available ? "" : " is-dim"}`}>
+            {vs?.available && vs.varswap_iv_pct != null ? fmtPct(vs.varswap_iv_pct, 1) : "n/a"}
+          </div>
+          <div className="vp-kpi-sub">
+            {vs?.available ? (
+              <>
+                Skew Prem {fmtSignedPts(vs.skew_prem_pts, 2)}
+                {vs.wing_truncated ? <span className="vp-wing-cut"> · wing cut</span> : null}
+              </>
+            ) : (
+              vs?.reason ?? "Unavailable"
+            )}
           </div>
         </div>
 

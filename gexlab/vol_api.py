@@ -54,6 +54,19 @@ def _error_payload(ticker: str, reason: str, message: str) -> dict:
             "label": "Unavailable",
         },
         "warnings": [],
+        "varswap": {
+            "available": False,
+            "varswap_iv_pct": None,
+            "atm_iv_pct": None,
+            "skew_prem_pts": None,
+            "dte_days": None,
+            "expiry": None,
+            "put_wing_count": 0,
+            "call_wing_count": 0,
+            "wing_truncated": False,
+            "r_assumed": 0.0,
+            "reason": reason,
+        },
     }
 
 

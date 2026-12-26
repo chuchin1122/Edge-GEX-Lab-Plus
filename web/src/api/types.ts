@@ -1131,6 +1131,21 @@ export interface VolSurfaceView {
   horizon_moves?: VolHorizonMove[];
   skew_tilt?: VolSkewTilt;
   sigma_today?: VolSigmaToday;
+  varswap?: VolVarSwap | null;
+}
+
+export interface VolVarSwap {
+  available: boolean;
+  varswap_iv_pct: number | null;
+  atm_iv_pct: number | null;
+  skew_prem_pts: number | null;
+  dte_days: number | null;
+  expiry: string | null;
+  put_wing_count: number;
+  call_wing_count: number;
+  wing_truncated: boolean;
+  r_assumed: number;
+  reason: string | null;
 }
 
 // ---------- dynamic nodes (/api/nodes/dynamics, read-only)

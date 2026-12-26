@@ -338,6 +338,235 @@ def _pick_skew_ref(skew: list[dict]) -> dict | None:
     return skew[0]
 
 
+def _is_finite_num(val: object) -> bool:
+    return isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val))
+
+
+def _empty_varswap(
+    reason: str,
+    *,
+    expiry: str | None = None,
+    dte_days: float | None = None,
+    atm_iv_pct: float | None = None,
+    put_wing_count: int = 0,
+    call_wing_count: int = 0,
+) -> dict:
+    return {
+        "available": False,
+        "varswap_iv_pct": None,
+        "atm_iv_pct": round(float(atm_iv_pct), 2) if (atm_iv_pct is not None and _is_finite_num(atm_iv_pct)) else None,
+        "skew_prem_pts": None,
+        "dte_days": round(float(dte_days), 2) if (dte_days is not None and _is_finite_num(dte_days)) else None,
+        "expiry": expiry,
+        "put_wing_count": int(put_wing_count),
+        "call_wing_count": int(call_wing_count),
+        "wing_truncated": False,
+        "r_assumed": 0.0,
+        "reason": reason,
+    }
+
+
+def compute_varswap_iv(
+    chain: Chain,
+    cal: TradingCalendar | None = None,
+    ref_pt: dict | None = None,
+    *,
+    min_dte_days: float = 2.0,
+    min_wing_strikes: int = 4,
+) -> dict:
+    """Model-free 1/K^2 variance-swap implied volatility on the same expiry as ``ref_pt``.
+
+    Uses r = 0.0 put-call parity forward approximation and Cboe two-consecutive-zero-bid
+    truncation. Requires ``dte_days >= min_dte_days`` and at least ``min_wing_strikes``
+    valid OTM quotes on both sides. Never labels a near-term chain as 30D VIX.
+    """
+    if not ref_pt or not ref_pt.get("expiry"):
+        return _empty_varswap("no_ref_expiry")
+    exp_str = str(ref_pt["expiry"])
+    st = str(ref_pt.get("settlement") or "PM")
+    atm_iv_pct = ref_pt.get("atm_iv_pct")
+    if atm_iv_pct is None or not _is_finite_num(atm_iv_pct) or float(atm_iv_pct) <= 0.0:
+        return _empty_varswap("no_atm_iv", expiry=exp_str)
+    try:
+        exp = date.fromisoformat(exp_str)
+    except ValueError:
+        return _empty_varswap("invalid_expiry", expiry=exp_str, atm_iv_pct=float(atm_iv_pct))
+
+    dte = _dte_days(exp, st, chain, cal)
+    if not math.isfinite(dte) or dte < min_dte_days:
+        return _empty_varswap("dte_too_short", expiry=exp_str, dte_days=dte, atm_iv_pct=float(atm_iv_pct))
+    t_years = dte / 365.0
+    if not math.isfinite(t_years) or t_years <= 0.0:
+        return _empty_varswap("invalid_t", expiry=exp_str, dte_days=dte, atm_iv_pct=float(atm_iv_pct))
+
+    by_strike: dict[float, dict[str, tuple[float, float]]] = {}
+    for c in chain.contracts:
+        if c.expiry != exp or c.settlement != st:
+            continue
+        if not _is_finite_num(c.strike) or float(c.strike) <= 0.0:
+            continue
+        if not _is_finite_num(c.bid) or not _is_finite_num(c.ask):
+            continue
+        bid = float(c.bid)
+        ask = float(c.ask)
+        if bid < 0.0 or ask <= 0.0 or ask < bid:
+            continue
+        mid = 0.5 * (bid + ask)
+        if not math.isfinite(mid) or mid <= 0.0:
+            continue
+        k = float(c.strike)
+        slot = by_strike.setdefault(k, {})
+        if c.type in ("call", "put"):
+            slot[c.type] = (bid, mid)
+
+    if not by_strike:
+        return _empty_varswap("no_quotes", expiry=exp_str, dte_days=dte, atm_iv_pct=float(atm_iv_pct))
+
+    # Forward price F = K* + (C_mid - P_mid) under r = 0.0 using tightest |C - P| pair with positive bids.
+    best_pair: tuple[float, float, float, float] | None = None
+    for k, slot in by_strike.items():
+        call_q = slot.get("call")
+        put_q = slot.get("put")
+        if call_q is None or put_q is None:
+            continue
+        if call_q[0] <= 0.0 or put_q[0] <= 0.0:
+            continue
+        diff = abs(call_q[1] - put_q[1])
+        if best_pair is None or diff < best_pair[0]:
+            best_pair = (diff, k, call_q[1], put_q[1])
+
+    if best_pair is None:
+        return _empty_varswap("no_parity_pair", expiry=exp_str, dte_days=dte, atm_iv_pct=float(atm_iv_pct))
+    _, k_star, c_star, p_star = best_pair
+    forward = k_star + (c_star - p_star)
+    if not math.isfinite(forward) or forward <= 0.0:
+        return _empty_varswap("invalid_forward", expiry=exp_str, dte_days=dte, atm_iv_pct=float(atm_iv_pct))
+
+    strikes_sorted = sorted(by_strike)
+    le_f = [k for k in strikes_sorted if k <= forward]
+    if not le_f:
+        return _empty_varswap("no_k0", expiry=exp_str, dte_days=dte, atm_iv_pct=float(atm_iv_pct))
+    k0 = le_f[-1]
+    k0_slot = by_strike[k0]
+    k0_c = k0_slot.get("call")
+    k0_p = k0_slot.get("put")
+    if k0_c is not None and k0_p is not None and k0_c[0] > 0.0 and k0_p[0] > 0.0:
+        q0 = 0.5 * (k0_c[1] + k0_p[1])
+    elif k0_c is not None and k0_c[0] > 0.0:
+        q0 = k0_c[1]
+    elif k0_p is not None and k0_p[0] > 0.0:
+        q0 = k0_p[1]
+    else:
+        return _empty_varswap("no_k0_quote", expiry=exp_str, dte_days=dte, atm_iv_pct=float(atm_iv_pct))
+
+    # Outward OTM put scan (below K0, descending): stop after two consecutive non-positive bids.
+    put_ks = [k for k in reversed(strikes_sorted) if k < k0]
+    puts: list[tuple[float, float, float]] = []
+    zero_streak = 0
+    put_hit_edge = len(put_ks) > 0
+    for k in put_ks:
+        pq = by_strike[k].get("put")
+        if pq is not None and pq[0] > 0.0:
+            zero_streak = 0
+            puts.append((k, pq[1], pq[0]))
+        else:
+            zero_streak += 1
+            if zero_streak >= 2:
+                put_hit_edge = False
+                break
+
+    # Outward OTM call scan (above K0, ascending): stop after two consecutive non-positive bids.
+    call_ks = [k for k in strikes_sorted if k > k0]
+    calls: list[tuple[float, float, float]] = []
+    zero_streak = 0
+    call_hit_edge = len(call_ks) > 0
+    for k in call_ks:
+        cq = by_strike[k].get("call")
+        if cq is not None and cq[0] > 0.0:
+            zero_streak = 0
+            calls.append((k, cq[1], cq[0]))
+        else:
+            zero_streak += 1
+            if zero_streak >= 2:
+                call_hit_edge = False
+                break
+
+    if len(puts) < min_wing_strikes or len(calls) < min_wing_strikes:
+        return _empty_varswap(
+            "insufficient_wings",
+            expiry=exp_str,
+            dte_days=dte,
+            atm_iv_pct=float(atm_iv_pct),
+            put_wing_count=len(puts),
+            call_wing_count=len(calls),
+        )
+
+    # Combine sorted strikes: puts (ascending) + K0 + calls (ascending).
+    selected: list[tuple[float, float]] = [(k, mid) for k, mid, _ in reversed(puts)]
+    selected.append((k0, q0))
+    selected.extend((k, mid) for k, mid, _ in calls)
+
+    n = len(selected)
+    sum_term = 0.0
+    for i, (k, q_val) in enumerate(selected):
+        if i == 0:
+            dk = selected[1][0] - k
+        elif i == n - 1:
+            dk = k - selected[n - 2][0]
+        else:
+            dk = 0.5 * (selected[i + 1][0] - selected[i - 1][0])
+        if dk <= 0.0 or k <= 0.0:
+            continue
+        sum_term += (dk / (k * k)) * q_val
+
+    var = (2.0 / t_years) * sum_term - (1.0 / t_years) * ((forward / k0 - 1.0) ** 2)
+    if not math.isfinite(var) or var <= 0.0:
+        return _empty_varswap(
+            "invalid_variance",
+            expiry=exp_str,
+            dte_days=dte,
+            atm_iv_pct=float(atm_iv_pct),
+            put_wing_count=len(puts),
+            call_wing_count=len(calls),
+        )
+
+    varswap_iv_pct = math.sqrt(var) * 100.0
+    if not math.isfinite(varswap_iv_pct) or varswap_iv_pct <= 0.0:
+        return _empty_varswap(
+            "invalid_variance",
+            expiry=exp_str,
+            dte_days=dte,
+            atm_iv_pct=float(atm_iv_pct),
+            put_wing_count=len(puts),
+            call_wing_count=len(calls),
+        )
+
+    # Flag wing truncation if a side hit the fetched chain boundary with an undecayed bid.
+    outer_put_bid = puts[-1][2]
+    outer_call_bid = calls[-1][2]
+    decay_floor = max(0.05, q0 * 0.01)
+    wing_truncated = bool(
+        (put_hit_edge and outer_put_bid >= decay_floor)
+        or (call_hit_edge and outer_call_bid >= decay_floor)
+    )
+
+    vs_pct = round(varswap_iv_pct, 2)
+    atm_pct = round(float(atm_iv_pct), 2)
+    return {
+        "available": True,
+        "varswap_iv_pct": vs_pct,
+        "atm_iv_pct": atm_pct,
+        "skew_prem_pts": round(vs_pct - atm_pct, 2),
+        "dte_days": round(dte, 2),
+        "expiry": exp_str,
+        "put_wing_count": len(puts),
+        "call_wing_count": len(calls),
+        "wing_truncated": wing_truncated,
+        "r_assumed": 0.0,
+        "reason": None,
+    }
+
+
 def analyze_vol_surface(
     chain: Chain,
     cal: TradingCalendar | None = None,
@@ -389,6 +618,7 @@ def analyze_vol_surface(
         term,
         is_eth=is_eth,
     )
+    varswap = compute_varswap_iv(chain, cal, ref_pt)
 
     return {
         "available": bool(term or skew),
@@ -417,4 +647,5 @@ def analyze_vol_surface(
         "horizon_moves": horizon_moves,
         "skew_tilt": skew_tilt,
         "sigma_today": sigma_today,
+        "varswap": varswap,
     }
