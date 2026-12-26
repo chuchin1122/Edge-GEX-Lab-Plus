@@ -35,6 +35,10 @@
   color: var(--brand-accent);
 }
 
+.update-banner.warn {
+  margin-bottom: 14px;
+}
+
 /* Chips and segmented controls */
 .chip[aria-pressed="true"],
 .chip.on {
