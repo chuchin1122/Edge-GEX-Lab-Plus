@@ -5,6 +5,20 @@ All notable changes to **Edge Greeks Lab** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - 2026-12-26
+
+Release `v2.3.0` introduces **Charm Basins** potential field analytics, near-term **`1/K^2` VarSwap IV & Skew Premium**, a **55s SWR memory query cache** for instant tab switching, and unified **`Dealer Chart`** candle colors on top of `v2.2.1` (`45ca03a`).
+Zero extra `/chains` requests and zero changes to core GEX math (`bsm.py`, `gex.py`), `service.py`, `futures.py`, `heatmap.py`, `store.py`, or `gexlab.db` schema.
+
+### Added
+- **Charm Basins Potential Field (`3de1f0a`, `747d340`)**: Added isolated vectorized engine `gexlab/charm_basins.py` and read-only route `GET /api/charm/basins` (0 extra `/chains` requests, `0.5h` 0DTE clamp guardrail, multi-leg `net_to_gross_ratio` cancellation transparency, and prominence-filtered attractors/repellers). Added persistent `Basins` toggle in `SplitView` `Dealer Chart` overlaying top 2 `MAG` / `REP` levels (Futures Equivalent aware) and an aligned ultra-narrow `U(S)` potential strip with `Cone` breathing gap.
+- **Near-Term `1/K^2` VarSwap IV & Skew Premium (`a82c25c`)**: Added `compute_varswap_iv()` in `gexlab/engine/vol_surface.py` on the same expiry as `ref_pt` (Cboe double-zero-bid truncation, `>= 4` valid wings per side, `r = 0.0`, `wing_truncated` flag) and expanded `VolPanel` to a 5-column KPI row with honest `VarSwap (~XD)` naming and `Skew Prem` readout.
+- **55s SWR Memory Query Cache (`590fdea`)**: Added `web/src/lib/queryCache.ts` and shared `apiKeys` in `web/src/api/client.ts` for read-only GET endpoints (`/api/contour/matrix`, `/api/contour/evolution`, `/api/nodes/dynamics`, `/api/heatmap`, `/api/centers/trajectory`, `/api/vol/surface`, `/api/futures`, and `/api/charm/basins`), delivering 0ms tab switches, shared `Board`/`Split` matrix cache, background revalidation, and cache-bypassing manual `Refresh`.
+
+### Changed
+- **Unified `Dealer Chart` Candle Palette (`4dedec2`)**: Reused `CANDLE_UP` and `CANDLE_DOWN` exported from `HeatViews.tsx` inside `SplitView.tsx` so `Dealer Chart` matches the global `Session` candle style.
+- Bumped `APP_VERSION` in `gexlab/config.py` and `version` in `web/package.json` to `2.3.0` (leaving `MODEL_VERSION = "1.1"` and `GATE_VERSION = "1.3"` unchanged).
+
 ## [2.2.1] - 2026-12-26
 
 Patch release `v2.2.1` applies 9 targeted frontend and backend P1 hardening fixes (`7ff8e0e`) on top of `v2.2.0` (`2fe77d3`) with zero upstream core intrusion and zero changes to `bsm.py`, `gex.py`, `store.py`, or `gexlab.db` schema.
