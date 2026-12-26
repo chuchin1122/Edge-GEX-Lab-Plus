@@ -5,6 +5,18 @@ All notable changes to **Edge Greeks Lab** are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.2] - 2026-12-26
+
+Patch release `v2.3.2` adds an integrated, zero-API bilingual module guide and trading playbook drawer (`PlaybookDrawer`) on top of `v2.3.1` (`f90f090`).
+Zero backend changes and minimal upstream glue (only 2 lines added in `web/src/screens/LiveMap.tsx`).
+
+### Added
+- **Bilingual `PlaybookDrawer` Guide (`12319a2`)**: Added `web/src/lib/playbook.ts`, `web/src/components/PlaybookDrawer.tsx`, and `web/src/components/PlaybookDrawer.css`, reusing the existing `<Drawer>` portal. Includes concise 6-field cards for 11 modules (`Live Map`, `Contour Matrix`, `Split & Dealer Chart`, `Dynamic Nodes`, `Charm Basins`, `Exposure Centers`, `Probability Cone`, `Volatility Panel`, `VarSwap (~XD) & Skew Prem`, `Topbar Sigma Ruler`, and `Guard`), a methodology tier disclaimer (Class 4 OI + optional `+Vol` + assumption-free pricing), and a 3-step live routine.
+- **Toolbar `? Guide` & Language Toggle (`12319a2`)**: Added a compact `? Guide` button beside `<AlertGuard />` in `LiveMap.tsx`, automatic context focus matching the active view (`map`, `board`, `split`, `centers`, `vol`, `session`, `profiles`, `pane`), and a persisted `EN | 中文` toggle (`gexlab.playbookLang`, defaulting to `en` with `EN` on the left).
+
+### Changed
+- Bumped `APP_VERSION` in `gexlab/config.py` and `version` in `web/package.json` to `2.3.2` (leaving `MODEL_VERSION = "1.1"` and `GATE_VERSION = "1.3"` unchanged).
+
 ## [2.3.1] - 2026-12-26
 
 Patch release `v2.3.1` adds a standalone cyan brand interaction theme layer (`web/src/styles/brand-theme.css`) and polishes `Data sources` status states and top alert banner spacing on top of `v2.3.0` (`6e31a0f`).
