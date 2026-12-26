@@ -346,6 +346,12 @@ try:   # exposure center trajectory (gexlab/exposure_center); optional, must nev
 except Exception as _e:  # noqa: BLE001
     log.warning("exposure center router not loaded: %s", _e)
 
+try:   # charm basins potential field (gexlab/charm_basins); optional, must never take down the core API
+    from gexlab.charm_basins import router as _charm_basins_router
+    app.include_router(_charm_basins_router)
+except Exception as _e:  # noqa: BLE001
+    log.warning("charm basins router not loaded: %s", _e)
+
 _dist = config.ROOT / "web" / "dist"
 if _dist.is_dir():
     app.mount("/", StaticFiles(directory=_dist, html=True), name="web")
